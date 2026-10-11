@@ -6540,6 +6540,7 @@ function stravaConnect() {
 function stravaDisconnect() {
   if(!confirm('Desconectar do Strava? Os treinos já importados são mantidos.')) return;
   clearStravaTokens();
+  _stravaAutoSyncBlocked = false;
   state.stravaConfig = { clientId: '', connected: false, athlete: {} };
   save(); // propagates disconnect to Firestore
   updateStravaBadge();
@@ -6577,6 +6578,16 @@ async function handleStravaCallback() {
 
   // Clean URL immediately
   window.history.replaceState({}, document.title, window.location.pathname);
+
+  // O usuário pode desmarcar a permissão de atividades na tela do Strava. Sem ela
+  // todo sync falharia com 403, então não salvamos uma conexão inútil.
+  if(scope !== null) {
+    const granted = scope.split(',');
+    if(!granted.includes('activity:read_all') && !granted.includes('activity:read')) {
+      showToast('Strava conectado sem permissão de atividades. Reconecte e marque "Ver dados sobre suas atividades".', 'error');
+      return;
+    }
+  }
 
   // v1.0 (Commit 2): a troca de código por token agora passa pelo backend
   // (/api/strava/token), que já conhece client_id/client_secret via
@@ -6617,6 +6628,7 @@ async function exchangeStravaCode(code) {
           profile:   data.athlete?.profile_medium || ''
         }
       };
+      _stravaAutoSyncBlocked = false;
       save(); // triggers uploadToCloud — stravaConfig now in Firestore
       updateStravaBadge();
       showToast(`✓ Strava conectado! Olá, ${data.athlete?.firstname||'atleta'}!`);
@@ -6758,6 +6770,32 @@ const STRAVA_SYNC_OVERLAP_MS = 7 * 24 * 60 * 60 * 1000;
 let _stravaAutoSyncPromise = null;
 let _stravaTokenRefreshError = null;
 let _stravaMissingTokenWarned = false;
+// Erro permanente (401/403) na sync automática: avisa uma vez e não retenta a cada
+// foco do app. Limpo ao reconectar/desconectar ou quando a sync manual funciona.
+let _stravaAutoSyncBlocked = false;
+
+// Lê o corpo do erro da API do Strava (message + errors[].field/code) em vez de
+// descartá-lo. Ex. 403: {"message":"Authorization Error","errors":[{"field":"activity:read_permission","code":"missing"}]}
+async function stravaApiError(res) {
+  let body = null;
+  try { body = await res.json(); } catch(e) {}
+  const first = Array.isArray(body?.errors) ? body.errors[0] : null;
+  const err = new Error(`HTTP ${res.status}`);
+  err.status = res.status;
+  err.detail = [body?.message, first?.field, first?.code].filter(Boolean).join(' · ');
+  err.missingScope = res.status === 403 && first?.code === 'missing' && /read_permission/.test(first?.field || '');
+  err.reconnect = res.status === 401 || err.missingScope;
+  err.rateLimited = res.status === 429;
+  return err;
+}
+
+function stravaErrorMessage(err, fallback) {
+  if(err?.missingScope) return 'Strava sem permissão para ler atividades. Desconecte e reconecte marcando "Ver dados sobre suas atividades".';
+  if(err?.reconnect) return 'Sessão do Strava expirada. Reconecte neste dispositivo.';
+  if(err?.rateLimited) return 'Limite de requisições do Strava atingido. Tente novamente em alguns minutos.';
+  if(err?.status === 403) return 'Strava recusou o acesso (403' + (err.detail ? ': ' + err.detail : '') + '). Tente desconectar e reconectar.';
+  return fallback;
+}
 
 async function stravaSync() {
   const token = await refreshStravaToken();
@@ -6778,15 +6816,16 @@ async function stravaSync() {
       `https://www.strava.com/api/v3/athlete/activities?after=${after}&per_page=60`,
       { headers:{ Authorization:`Bearer ${token}` } }
     );
-    if(!res.ok) throw new Error('HTTP ' + res.status);
+    if(!res.ok) throw await stravaApiError(res);
     const acts = await res.json();
     stravaActivitiesCache = acts;
+    _stravaAutoSyncBlocked = false;
 
     renderStravaImportModal(acts);
     openModal('modal-strava');
   } catch(e) {
-    showToast('Erro ao buscar atividades: ' + e.message, 'error');
-    console.error(e);
+    showToast(stravaErrorMessage(e, 'Erro ao buscar atividades: ' + e.message), 'error');
+    console.error('Strava sync failed:', e.message, e.detail || '');
   }
 }
 
@@ -6802,6 +6841,7 @@ function stravaAutoSync(force=false) {
       }
       return 0;
     }
+    if(_stravaAutoSyncBlocked && !force) return 0;
     if(!force && beforeRefresh.initialImportComplete && beforeRefresh.lastSync &&
        Date.now() - beforeRefresh.lastSync < STRAVA_AUTO_SYNC_INTERVAL_MS) return 0;
 
@@ -6831,11 +6871,7 @@ function stravaAutoSync(force=false) {
         const res = await fetch(`https://www.strava.com/api/v3/athlete/activities?${params.toString()}`, {
           headers:{Authorization:`Bearer ${token}`}
         });
-        if(!res.ok) {
-          const err = new Error(`HTTP ${res.status}`);
-          err.reconnect = res.status === 401;
-          throw err;
-        }
+        if(!res.ok) throw await stravaApiError(res);
         const batch = await res.json();
         if(!Array.isArray(batch)) throw new Error('Resposta inválida da API do Strava.');
         activities.push(...batch);
@@ -6861,8 +6897,13 @@ function stravaAutoSync(force=false) {
       if(imported > 0) showToast(`${imported} treinos novos do Strava`);
       return imported;
     } catch(e) {
-      console.error('Strava automatic sync failed:', e.message);
-      showToast(e.reconnect ? 'Sessão do Strava expirada. Reconecte neste dispositivo.' : 'Falha ao sincronizar Strava. Tente novamente mais tarde.', 'error');
+      console.error('Strava automatic sync failed:', e.message, e.detail || '');
+      // 401/403 não se resolvem sozinhos: avisa uma vez e para de retentar a cada foco.
+      const permanent = e.status === 401 || e.status === 403;
+      if(!(permanent && _stravaAutoSyncBlocked)) {
+        showToast(stravaErrorMessage(e, 'Falha ao sincronizar Strava. Tente novamente mais tarde.'), 'error');
+      }
+      if(permanent) _stravaAutoSyncBlocked = true;
       return 0;
     }
   });
