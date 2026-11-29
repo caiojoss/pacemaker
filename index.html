@@ -2000,9 +2000,9 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
 <!-- v0.8.5: MODAL — Coach Confirm Plan -->
 <div class="modal-overlay" id="modal-coach-plan">
   <div class="modal" style="max-height:90vh;overflow-y:auto">
-    <div class="modal-header">
-      <div class="modal-title">Confirmar Plano do Coach</div>
-      <button class="modal-close" onclick="closeModal('modal-coach-plan')">✕</button>
+    <div class="modal-title">
+      <span>Confirmar Plano do Coach</span>
+      <button class="modal-close" onclick="closeModal('modal-coach-plan')" aria-label="Fechar">×</button>
     </div>
     <div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-bottom:14px;padding:8px 12px;background:var(--surface2);border-radius:var(--r-sm)" id="cpm-subtitle">
       Semana detectada pelo Coach
@@ -4174,6 +4174,14 @@ function buildSystemPrompt() {
     ? `- Foco: saúde e condicionamento — sem prova específica como meta`
     : `- Prova: ${cfg.raceName||'não definida'} em ${cfg.raceDate||'data não configurada'} (${c.days} dias)`;
 
+  // Datas reais das duas semanas que o Coach pode planejar.
+  const thisWs = weekStart(today());
+  const planWeeksText = [thisWs, addDaysStr(thisWs,7)].map((ws,i)=>
+    `${i?'PRÓXIMA SEMANA':'SEMANA ATUAL'} (semana=${ws}):\n` + COACH_DAY_NAMES.map((n,j)=>{
+      const d = addDaysStr(ws,j);
+      return `${d} ${n} ${isWorkDay(d)?'TRABALHO':'FOLGA'}`;
+    }).join('; ')).join('\n');
+
   // v0.9.2: estratégia inicial gerada pela IA — fonte de verdade compartilhada com o Planner
   const strategyBlock = state.aiStrategy?.rationale
     ? `\nESTRATÉGIA INICIAL (gerada por IA em ${state.aiStrategy.generatedAt?.slice(0,10)||'?'}):\n- Volume base: ${state.aiStrategy.weeklyVolume}km/sem · Sessões: ${state.aiStrategy.sessions} · Longão: ${state.aiStrategy.longRun}km\n- Raciocínio: ${state.aiStrategy.rationale}\n- IMPORTANTE: Mantenha consistência com esta estratégia ao sugerir planos. O Planner usa a mesma lógica.`
@@ -4226,6 +4234,28 @@ ${isHealthGoal ? '' : '- Se dias para a prova <= 14: enforça taper independente
 - Dê números exatos: distância, pace, FC, séries, recuperação
 - Máximo 4 parágrafos por resposta
 - Considere sempre o CALENDÁRIO REAL DA SEMANA acima (nunca a descrição genérica da escala) ao dizer se um dia é de trabalho ou folga, ou ao sugerir treinos para dias específicos
+
+ANTES DE PRESCREVER:
+Para montar plano ou orientar retorno após pausa, você precisa saber: (1) por que o atleta parou, se houve
+pausa; (2) se sente alguma dor agora; (3) quantos dias consegue treinar na semana.
+- Procure primeiro no perfil, nos treinos e na conversa. NUNCA pergunte o que já foi respondido.
+- Se faltar algo, faça só as perguntas que faltam (todas na mesma mensagem, curtas) e NÃO envie bloco de plano.
+- Se já tiver tudo, ou o atleta pedir o plano mesmo assim, monte o plano.
+- Se houver dor atual, seja conservador e recomende avaliação profissional.
+- Prontidão alta e fadiga 0 sem treinos recentes significam falta de dados, não que o atleta está em forma.
+
+PLANO DE TREINO (formato obrigatório):
+Sempre que propuser ou ajustar treinos de dias específicos, NÃO liste os dias no texto. Escreva só o
+diagnóstico e o raciocínio (até 3 parágrafos curtos) e termine com um único bloco:
+<plano>{"semana":"AAAA-MM-DD","dias":[{"data":"AAAA-MM-DD","tipo":"z2","km":4,"forca":true}]}</plano>
+- O app transforma o bloco em uma janela de revisão; o atleta não vê o bloco.
+- tipo: z2, long, interval, progressivo, tempo, recovery, bike, swim, strength ou rest.
+- km: só para corrida. forca: true quando houver musculação no mesmo dia.
+- Envie sempre a semana completa a partir de hoje (${today()}), mesmo que o ajuste seja em um dia só.
+- Respeite a rotina e as observações do atleta sobre treinar em dias de trabalho e de folga.
+- Se hoje for domingo, planeje a PRÓXIMA SEMANA, salvo pedido em contrário.
+- O plano só é salvo quando o atleta confirma: nunca diga que já salvou.
+${planWeeksText}
 
 CONHECIMENTO SOBRE O APP PACEMAKER (v1.0):
 Você também é o especialista no próprio aplicativo. Quando o atleta perguntar "como faço X" ou "o que é Y",
@@ -4503,9 +4533,12 @@ function renderChatMsgs() {
   // v0.8.5: detect coach plan suggestions and add confirm button
   el.innerHTML = state.chatHistory.map((m, idx)=>{
     const isCoach = m.role==='coach';
-    const planWorkouts = isCoach ? detectCoachPlanInText(m.text) : null;
-    const planBtn = planWorkouts && planWorkouts.length>=3
-      ? `<button class="btn btn-primary" style="margin-top:10px;font-size:11px;padding:8px 14px;width:100%" onclick="openCoachPlanModal(${idx})">📅 Confirmar Plano para Próxima Semana</button>`
+    const planWorkouts = isCoach && !m.plan ? detectCoachPlanInText(m.text) : null;
+    let btnLabel = '';
+    if(isCoach && m.plan) { if(getCoachPlanSessions(m.plan).length) btnLabel = m.planSaved ? '📅 Reabrir plano (já salvo)' : '📅 Revisar e salvar plano'; }
+    else if(planWorkouts && planWorkouts.length>=3) btnLabel = '📅 Confirmar Plano para Próxima Semana';
+    const planBtn = btnLabel
+      ? `<button class="btn btn-primary" style="margin-top:10px;font-size:11px;padding:8px 14px;width:100%" onclick="openCoachPlanModal(${idx})">${btnLabel}</button>`
       : '';
     return `
       <div class="msg ${m.role}">
@@ -5923,14 +5956,25 @@ async function sendToCoach(userText) {
   if(!navigator.onLine) { await sendMock(userText); return; }
 
   const systemPrompt = buildSystemPrompt();
-  const history = state.chatHistory.slice(-11, -1); // exclui a msg atual
+  // O bloco do plano sai do texto exibido, mas volta no histórico para o modelo
+  // conseguir ajustar ("troca a quinta").
+  const history = state.chatHistory.slice(-11, -1) // exclui a msg atual
+    .map(m=>m.plan ? {role:m.role, text:`${m.text}\n<plano>${JSON.stringify(m.plan)}</plano>`} : m);
 
   try {
     const { reply } = await callCoachAI({ systemPrompt, history, userText });
     removeTypingIndicator();
-    state.chatHistory.push({role:'coach', text: reply});
+    const {text, plan, hadBlock} = extractCoachPlan(reply);
+    const msg = {role:'coach', text};
+    if(plan) msg.plan = plan;
+    else if(hadBlock) msg.text = `${text}\n\n⚠️ Não consegui montar o plano desta vez. Peça: "monte o plano de novo".`.trim();
+    state.chatHistory.push(msg);
     if(state.chatHistory.length>60) state.chatHistory=state.chatHistory.slice(-60);
     save(); renderChatMsgs();
+    // Abre sozinho só na chegada da resposta e se o atleta ainda está no Coach.
+    if(plan && document.getElementById('sec-coach').classList.contains('active') && getCoachPlanSessions(plan).length) {
+      openStructuredCoachPlan(msg);
+    }
   } catch(e) {
     removeTypingIndicator();
     if(e.handled) {
@@ -7859,9 +7903,128 @@ function detectCoachPlanInText(text) {
 
 
 
+// ── Plano estruturado do Coach ─────────────────────────────
+// A IA devolve o plano em <plano>{json}</plano>. O bloco nunca aparece no chat:
+// é validado aqui e vira o popup de revisão. detectCoachPlanInText() continua
+// como fallback para mensagens sem bloco.
+const COACH_RUN_TYPES = ['z2','long','interval','progressivo','tempo','recovery'];
+const COACH_PLAN_TYPES = [...COACH_RUN_TYPES,'bike','swim','strength','rest'];
+const COACH_DAY_NAMES = ['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'];
+
+function addDaysStr(dateStr, n) {
+  const d = new Date(dateStr+'T12:00:00'); d.setDate(d.getDate()+n);
+  return d.toISOString().split('T')[0];
+}
+
+// Só aceita a semana atual ou a próxima. Qualquer item inválido derruba o plano
+// inteiro — melhor não abrir o popup do que salvar metade errada.
+function validateCoachPlan(raw) {
+  if(!raw || !Array.isArray(raw.dias)) return null;
+  const startDate = String(raw.semana||'');
+  const thisWeek = weekStart(today());
+  if(startDate!==thisWeek && startDate!==addDaysStr(thisWeek,7)) return null;
+  const weekDates = COACH_DAY_NAMES.map((_,i)=>addDaysStr(startDate,i));
+  const seen = new Set(), dias = [];
+  for(const d of raw.dias) {
+    if(!d || !weekDates.includes(d.data) || seen.has(d.data) || !COACH_PLAN_TYPES.includes(d.tipo)) return null;
+    const km = COACH_RUN_TYPES.includes(d.tipo) ? Number(d.km||0) : 0;
+    if(!Number.isFinite(km) || km<0 || km>42.2) return null;
+    if(COACH_RUN_TYPES.includes(d.tipo) && d.tipo!=='recovery' && km===0) return null;
+    seen.add(d.data);
+    dias.push({data:d.data, tipo:d.tipo, km, forca:d.forca===true});
+  }
+  return dias.length ? {semana:startDate, dias} : null;
+}
+
+function extractCoachPlan(reply) {
+  const match = reply.match(/<plano>([\s\S]*?)(?:<\/plano>|$)/i);
+  if(!match) return {text:reply, plan:null, hadBlock:false};
+  const text = reply.replace(/(?:```\w*\s*)?<plano>[\s\S]*?(?:<\/plano>|$)(?:\s*```)?/gi,'').trim();
+  let plan = null;
+  try { plan = validateCoachPlan(JSON.parse(match[1].replace(/```\w*/g,'').trim())); } catch(e) {}
+  return {text, plan, hadBlock:true};
+}
+
+// Dias que ainda podem ser gravados: de hoje em diante, sem treino já feito.
+function getCoachPlanSessions(plan) {
+  const valid = validateCoachPlan(plan);
+  if(!valid) return [];
+  const doesStrength = state.athleteProfile?.doesStrength !== false;
+  return valid.dias.map(d=>{
+    const strength = doesStrength && (d.forca || d.tipo==='strength');
+    let type = d.tipo==='rest' ? (strength?'strength':'rest') : d.tipo;
+    if(type==='strength' && !strength) type = 'rest';
+    return {date:d.data, type, dist:d.km, strength,
+      day:COACH_DAY_NAMES[(new Date(d.data+'T12:00:00').getDay()+6)%7]};
+  }).filter(w=>w.type!=='rest' && w.date>=today() && !state.workouts.some(x=>x.date===w.date&&isCompleted(x)))
+    .sort((a,b)=>a.date.localeCompare(b.date));
+}
+
+// Mesmo formato de treino que o Planner grava (um por dia; força + corrida juntos).
+function buildCoachWorkouts(sessions) {
+  const rotation = getStrengthRotation(state.athleteProfile?.strengthPref);
+  let idx = getNextStrengthSession(rotation);
+  const z2ref = getZ2Reference();
+  return sessions.map(w=>{
+    const isRun = COACH_RUN_TYPES.includes(w.type);
+    const dist = isRun ? w.dist : 0;
+    // corrida zerada no popup + força marcada = dia só de musculação
+    let type = (w.strength && isRun && dist===0) ? 'strength' : w.type;
+    if(isRun && dist===0 && type!=='strength' && type!=='recovery') return null;
+    const s = w.strength ? rotation[idx++ % rotation.length] : null;
+    const base = {id:'plan_'+w.date, date:w.date, type, dist:type==='strength'?0:dist,
+      pace:(type==='z2'||type==='long')?z2ref.pace:'', hr:0, rpe:0, fatigue:0, planned:true};
+    if(type==='strength') return {...base, notes:s.label, steps:s.steps};
+    const runLabel = typeLabel(type) + (dist?` ${dist}km`:'');
+    const runSteps = buildStepsFromType({type, dist});
+    if(!s) return {...base, notes:runLabel, steps:runSteps};
+    if(type==='z2') return {...base, notes:`Manhã: ${s.label} · Noite: ${dist}km Z2`,
+      steps:[{icon:'💪',text:`Musculação — ${s.label}`,detail:'40min'},{icon:'🏃',text:`Z2 — ${dist}km`,detail:z2ref.text}]};
+    return {...base, notes:`Musculação ${s.label} + ${runLabel}`,
+      steps:[{icon:'💪',text:`Musculação — ${s.label}`,detail:'40min'},...runSteps]};
+  }).filter(Boolean);
+}
+
+function openStructuredCoachPlan(msg) {
+  const sessions = getCoachPlanSessions(msg.plan);
+  if(!sessions.length) { showToast('Esse plano não tem mais dias para salvar','info'); return; }
+  const startDate = msg.plan.semana, end = addDaysStr(startDate,6);
+  const fmt = d => `${Number(d.slice(8))}/${Number(d.slice(5,7))}`;
+  const weekLabel = `${fmt(startDate)} – ${fmt(end)}`;
+  _coachPlanData = {structured:true, msg, startDate, weekLabel, edited:false,
+    workouts:sessions.map(w=>({...w, include:true}))};
+
+  document.getElementById('cpm-subtitle').textContent =
+    `Semana ${weekLabel} · confirmar substitui o que está planejado de hoje em diante nesta semana`;
+  document.getElementById('cpm-workout-rows').innerHTML = _coachPlanData.workouts.map((w,i)=>{
+    const field = COACH_RUN_TYPES.includes(w.type)
+      ? `<input type="number" step="0.5" min="0" max="42.2" value="${w.dist}" aria-label="km ${w.day}"
+           style="width:64px;background:var(--surface2);border:.5px solid var(--border2);border-radius:6px;padding:5px 8px;font-family:var(--mono);font-size:12px;color:var(--text);text-align:right"
+           oninput="updateCpmKm(${i},this.value)" /> <span style="font-family:var(--mono);font-size:10px;color:var(--text3)">km</span>`
+      : `<span style="font-family:var(--mono);font-size:10px;color:var(--text3)">${w.type==='strength'?'40 min':'livre'}</span>`;
+    const extra = (w.strength && w.type!=='strength') ? '<span class="wchip wchip-strength" style="font-size:9px">+ Musculação</span>' : '';
+    return `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:.5px solid var(--border)">
+        <label style="display:flex;align-items:center;gap:8px;flex:1;flex-wrap:wrap">
+          <input type="checkbox" checked onchange="toggleCpmDay(${i},this.checked)" style="accent-color:var(--accent)" />
+          <span style="min-width:62px;font-size:11px;font-weight:700;color:var(--text)">${w.day} ${fmt(w.date)}</span>
+          <span class="wchip ${typeChipClass(w.type)}" style="font-size:9px">${typeLabel(w.type)}</span>${extra}
+        </label>
+        <div style="display:flex;align-items:center;gap:6px">${field}</div>
+      </div>`;
+  }).join('');
+  updateCpmSummary();
+  openModal('modal-coach-plan');
+}
+
+function toggleCpmDay(idx, checked) {
+  if(_coachPlanData?.workouts[idx]) { _coachPlanData.workouts[idx].include = checked; updateCpmSummary(); }
+}
+
 function openCoachPlanModal(msgIdx) {
   const msg = state.chatHistory[msgIdx];
   if(!msg) return;
+  if(msg.plan) { openStructuredCoachPlan(msg); return; }
   const workouts = detectCoachPlanInText(msg.text);
   if(!workouts || workouts.length===0) return;
 
@@ -7917,15 +8080,17 @@ function openCoachPlanModal(msgIdx) {
 
 function updateCpmKm(idx, val) {
   if(_coachPlanData && _coachPlanData.workouts[idx]) {
-    _coachPlanData.workouts[idx].dist = parseFloat(val)||0;
+    _coachPlanData.workouts[idx].dist = Math.min(42.2, Math.max(0, parseFloat(val)||0));
+    _coachPlanData.edited = true;
     updateCpmSummary();
   }
 }
 
 function updateCpmSummary() {
   if(!_coachPlanData) return;
-  const total = _coachPlanData.workouts.reduce((a,w)=>a+(w.dist||0),0);
-  const sessions = _coachPlanData.workouts.length;
+  const included = _coachPlanData.workouts.filter(w=>w.include!==false);
+  const total = included.reduce((a,w)=>a+(w.dist||0),0);
+  const sessions = included.length;
   const elTotal = document.getElementById('cpm-total-km');
   const elSess = document.getElementById('cpm-sessions');
   if(elTotal) elTotal.textContent = total.toFixed(1)+' km';
@@ -7941,11 +8106,18 @@ function confirmCoachPlan() {
   endDate.setDate(endDate.getDate()+6);
   const endDateStr = endDate.toISOString().split('T')[0];
 
-  // Remove existing planned for that week
-  state.workouts = state.workouts.filter(w=>!(w.planned&&w.date>=startDate&&w.date<=endDateStr));
+  const structured = !!_coachPlanData.structured;
+  const chosen = structured ? buildCoachWorkouts(workouts.filter(w=>w.include)) : null;
+  if(structured && !chosen.length) { showToast('Selecione pelo menos um treino','info'); return; }
 
-  // Insert new planned workouts
-  workouts.forEach(w=>{
+  // Remove existing planned for that week. No plano estruturado, dias passados
+  // são preservados para não reescrever a aderência.
+  const removeFrom = structured && today()>startDate ? today() : startDate;
+  state.workouts = state.workouts.filter(w=>!(w.planned&&w.date>=removeFrom&&w.date<=endDateStr));
+  if(structured) state.workouts.push(...chosen);
+
+  // Insert new planned workouts (fallback por texto)
+  (structured ? [] : workouts).forEach(w=>{
     if(!w.date) return;
     state.workouts.push({
       id: 'plan_'+w.date+'_'+w.type,
@@ -7958,18 +8130,30 @@ function confirmCoachPlan() {
     });
   });
 
+  // Meta da semana = o que foi confirmado + o que já foi corrido. Sem isso a
+  // aderência era medida contra o fallback (state.config.weekGoal).
+  const totalWeek = state.workouts
+    .filter(w=>w.date>=startDate&&w.date<=endDateStr&&!w.missed&&!w.adjusted_from)
+    .reduce((a,w)=>a+(w.dist||0),0);
+  if(totalWeek>0) setWeeklyTarget(startDate, parseFloat(totalWeek.toFixed(1)), _coachPlanData.edited?'manual':'suggested');
+  if(_coachPlanData.msg) _coachPlanData.msg.planSaved = true;
+
   save();
   closeModal('modal-coach-plan');
   showToast('✅ Plano do Coach salvo no Planner!');
 
   // Add confirmation to chat
-  const total = workouts.reduce((a,w)=>a+(w.dist||0),0);
+  const saved = structured
+    ? chosen.map(c=>{ const w=workouts.find(x=>x.date===c.date); return {day:w.day, type:c.type, dist:c.dist, plus:w.strength&&c.type!=='strength'}; })
+    : workouts;
+  const total = saved.reduce((a,w)=>a+(w.dist||0),0);
   state.chatHistory.push({
     role:'coach',
-    text:`✅ Plano confirmado para a semana ${weekLabel}!\n\n${workouts.map(w=>`→ **${w.day}**: ${typeLabel(w.type)}${w.dist?' — '+w.dist+'km':''}`).join('\n')}\n\nTotal: ${total.toFixed(1)}km planejados. Veja no Planner para acompanhar!`
+    text:`✅ Plano confirmado para a semana ${weekLabel}!\n\n${saved.map(w=>`→ **${w.day}**: ${typeLabel(w.type)}${w.dist?' — '+w.dist+'km':''}${w.plus?' + Musculação':''}`).join('\n')}\n\nTotal: ${total.toFixed(1)}km planejados. Veja no Planner para acompanhar!`
   });
   save();
-  renderChatMsgsWithPlanDetection();
+  renderChatMsgs();
+  renderPlanner();
   _coachPlanData = null;
 }
 
