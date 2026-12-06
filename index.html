@@ -38,7 +38,7 @@
 <!-- Firebase SDK v10 modular via CDN -->
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, reauthenticateWithPopup }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFirestore, doc, setDoc, getDoc, enableIndexedDbPersistence }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -95,6 +95,19 @@ window._fbDoc     = doc;
 window._fbSetDoc  = setDoc;
 window._fbGetDoc  = getDoc;
 window._fbGoogleProvider = new GoogleAuthProvider();
+// Google Calendar: pede o escopo só na hora de exportar, mesma conta do login.
+// O access token fica apenas na memória da chamada — nunca é salvo.
+window._pmGetCalendarToken = async () => {
+  const user = fbAuth.currentUser;
+  if(!user) throw Object.assign(new Error('no-user'), {code:'pm/not-logged-in'});
+  const provider = new GoogleAuthProvider();
+  provider.addScope('https://www.googleapis.com/auth/calendar.events');
+  if(user.email) provider.setCustomParameters({ login_hint: user.email });
+  const result = await reauthenticateWithPopup(user, provider);
+  const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
+  if(!token) throw Object.assign(new Error('no-token'), {code:'pm/no-token'});
+  return token;
+};
 
 // ── Auth state listener ──
 // authReady já foi criada de forma síncrona no <script> clássico no topo do
@@ -2128,9 +2141,10 @@ let state = {
     lastSync: null
   },
   // v0.9.3 (P2): Exportação para Google Calendar — só a estrutura, ainda sem
-  // integração real (continua sendo .ics manual por enquanto).
+  // integração real.
   calendarExport: {
     connected: false,
+    events: {},   // eventId → data (YYYY-MM-DD) dos eventos criados pelo Pacemaker
     lastExport: null
   },
   // v1.0 (Commit E): fonte única e rastreável de meta semanal de volume,
@@ -3045,8 +3059,7 @@ function renderPlannerSuggestion() {
           <button class="overflow-btn" onclick="toggleOverflow('overflow-current',event)" aria-label="Opções">⋮</button>
           <div class="overflow-menu" id="overflow-current">
             <button class="overflow-item" onclick="openWeekEditor('current');closeOverflow('overflow-current')">✏️ Editar a semana</button>
-            <button class="overflow-item" onclick="exportCurrentWeek();closeOverflow('overflow-current')">📅 Exportar semana atual</button>
-            <button class="overflow-item" onclick="exportToGoogleCalendarPlaceholder();closeOverflow('overflow-current')">🗓️ Exportar p/ Google Calendar (em breve)</button>
+            <button class="overflow-item" onclick="exportToGoogleCalendar('current');closeOverflow('overflow-current')">🗓️ Exportar para Google Calendar</button>
             <button class="overflow-item danger" onclick="confirmClearCurrentWeek();closeOverflow('overflow-current')">🧹 Limpar semana planejada</button>
           </div>
         </div>` : ''}
@@ -3111,8 +3124,7 @@ function renderNextWeekCard() {
           <button class="overflow-btn" onclick="toggleOverflow('overflow-next',event)" aria-label="Opções">⋮</button>
           <div class="overflow-menu" id="overflow-next">
             <button class="overflow-item" onclick="openWeekEditor('next');closeOverflow('overflow-next')">✏️ Editar a semana</button>
-            <button class="overflow-item" onclick="exportNextWeekToCalendar();closeOverflow('overflow-next')">📅 Exportar .ics</button>
-            <button class="overflow-item" onclick="exportToGoogleCalendarPlaceholder();closeOverflow('overflow-next')">🗓️ Exportar p/ Google Calendar (em breve)</button>
+            <button class="overflow-item" onclick="exportToGoogleCalendar('next');closeOverflow('overflow-next')">🗓️ Exportar para Google Calendar</button>
             <button class="overflow-item danger" onclick="confirmClearNextWeek();closeOverflow('overflow-next')">🧹 Limpar plano</button>
           </div>
         </div>
@@ -3185,42 +3197,6 @@ function confirmClearCurrentWeek() {
 function confirmClearNextWeek() {
   if(!confirm('Limpar o plano da próxima semana?')) return;
   clearNextWeekPlan();
-}
-
-function exportCurrentWeek() {
-  const ws = weekStart(today());
-  const we = new Date(ws+'T12:00:00'); we.setDate(we.getDate()+6);
-  const weStr = we.toISOString().split('T')[0];
-  // Include both planned AND manually edited (completed) workouts this week
-  const thisWeek = state.workouts.filter(w=>
-    w.date>=ws && w.date<=weStr && (isPlanned(w) || isCompleted(w))
-  ).sort((a,b)=>a.date.localeCompare(b.date));
-  if(thisWeek.length===0) { showToast('Nenhum treino esta semana'); return; }
-  const months = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
-  const wsDate = new Date(ws+'T12:00:00');
-  const weDate = new Date(weStr+'T12:00:00');
-  const label = `${wsDate.getDate()}-${weDate.getDate()}_${months[weDate.getMonth()]}`;
-  downloadICS(generateICS(thisWeek), `pacemaker_semana_atual_${label}.ics`);
-  showToast(`📅 ${thisWeek.length} treino(s) exportados!`);
-}
-
-function exportNextWeekToCalendar() {
-  const nwStart = new Date(weekStart(today())+'T12:00:00');
-  nwStart.setDate(nwStart.getDate()+7);
-  const nwEnd = new Date(nwStart); nwEnd.setDate(nwEnd.getDate()+6);
-  const nwStartStr = nwStart.toISOString().split('T')[0];
-  const nwEndStr   = nwEnd.toISOString().split('T')[0];
-
-  const planned = state.workouts.filter(w=>
-    isPlanned(w) && w.date >= nwStartStr && w.date <= nwEndStr
-  ).sort((a,b)=>a.date.localeCompare(b.date));
-
-  if(planned.length===0) { showToast('Nenhum treino planejado na próxima semana'); return; }
-
-  const months = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
-  const label = `${nwStart.getDate()}-${nwEnd.getDate()}_${months[nwEnd.getMonth()]}`;
-  downloadICS(generateICS(planned), `pacemaker_semana_${label}.ics`);
-  showToast(`📅 ${planned.length} treino(s) exportados!`);
 }
 
 function plannerNav(dir) { plannerOffset+=dir; renderPlanner(); }
@@ -7025,38 +7001,118 @@ function closeStravaImportSummary() {
 }
 
 // ==================== v0.9.3 (P2) — GOOGLE CALENDAR EXPORT (FOUNDATION) ====================
-// Objetivo: reduzir a fricção do download manual de .ics. Esta é só a base —
-// estrutura de estado, botão e fluxo preparado. A integração real com a
-// Google Calendar API (OAuth + criação de eventos) fica para uma versão futura.
-// state.calendarExport já existe e está pronto para ser preenchido quando o
-// fluxo completo for implementado.
-function exportToGoogleCalendarPlaceholder() {
-  showToast('Exportar para o Google Calendar chega em breve 🗓️ — use o .ics por enquanto.');
+// ==================== EXPORTAR PARA O GOOGLE CALENDAR ====================
+// Cria/atualiza um evento por treino planejado (hoje em diante) no calendário
+// principal. Cada treino tem um id de evento fixo → exportar de novo atualiza
+// em vez de duplicar. Eventos criados pelo Pacemaker cujo treino saiu do plano
+// são apagados; eventos que o usuário criou por conta própria nunca são tocados.
+const GCAL_API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+let _calExporting = false;
+
+// id do evento: 'pm' + 16 hex (alfabeto aceito pelo Google: 0-9 a-v), estável por treino.
+function calEventId(w) {
+  const str = String(w.id || (w.date+'_'+w.type));
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for(let i=0;i<str.length;i++) {
+    h1 = Math.imul(h1 ^ str.charCodeAt(i), 16777619) >>> 0;
+    h2 = Math.imul(h2 + str.charCodeAt(i), 2246822519) >>> 0;
+  }
+  return 'pm' + h1.toString(16).padStart(8,'0') + h2.toString(16).padStart(8,'0');
 }
 
-// ==================== ICS EXPORT ====================
-function icsEscape(str) {
-  return (str||'').replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\n/g,'\\n');
+function calEventBody(w) {
+  const startHour = isWorkDay(w.date) ? 19 : 8;
+  const pad = n => String(n).padStart(2,'0');
+  const startMs = new Date(`${w.date}T${pad(startHour)}:00:00`);
+  const end = new Date(startMs.getTime() + workoutDurationMin(w)*60000);
+  const local = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
+  return {
+    id: calEventId(w),
+    status: 'confirmed',
+    summary: workoutEventTitle(w),
+    description: workoutEventDescription(w),
+    start: { dateTime: `${w.date}T${pad(startHour)}:00:00`, timeZone },
+    end:   { dateTime: local(end), timeZone }
+  };
 }
 
-function icsDateTime(dateStr, hour) {
-  // dateStr = 'YYYY-MM-DD', hour = 8 or 19
-  const d = dateStr.replace(/-/g,'');
-  const h = String(hour).padStart(2,'0');
-  return `${d}T${h}0000`;
+async function calRequest(token, method, id, body) {
+  const url = GCAL_API + (id ? '/'+encodeURIComponent(id) : '');
+  const res = await fetch(url, {
+    method,
+    headers: { 'Authorization':'Bearer '+token, 'Content-Type':'application/json' },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if(res.ok) return {ok:true, status:res.status};
+  let reason = '';
+  try { const j = await res.json(); reason = (j.error?.errors?.[0]?.reason || j.error?.status || j.error?.message || ''); } catch(e) {}
+  return {ok:false, status:res.status, reason:String(reason)};
 }
 
-function icsEndDateTime(dateStr, hour, durationMin) {
-  const start = new Date(dateStr+'T'+String(hour).padStart(2,'0')+':00:00');
-  start.setMinutes(start.getMinutes() + durationMin);
-  const y = start.getFullYear();
-  const mo = String(start.getMonth()+1).padStart(2,'0');
-  const dy = String(start.getDate()).padStart(2,'0');
-  const h = String(start.getHours()).padStart(2,'0');
-  const mi = String(start.getMinutes()).padStart(2,'0');
-  return `${y}${mo}${dy}T${h}${mi}00`;
+function calErrorMessage(e) {
+  const code = e?.code || '';
+  if(code==='pm/not-logged-in') return 'Entre com sua conta Google (Configurações) para exportar.';
+  if(['auth/popup-closed-by-user','auth/cancelled-popup-request','auth/user-cancelled'].includes(code)) return 'Exportação cancelada.';
+  if(code==='auth/popup-blocked') return 'O navegador bloqueou o popup do Google. Libere popups e tente de novo.';
+  if(code==='auth/user-mismatch') return 'Use a mesma conta Google do login do Pacemaker.';
+  if(code==='pm/no-token') return 'O Google não liberou a permissão do Calendar. Tente de novo e aceite o acesso.';
+  if(e?.calStatus===401) return 'Permissão do Google expirada. Tente exportar de novo.';
+  if(e?.calStatus===403 && /accessNotConfigured|SERVICE_DISABLED|has not been used/i.test(e.calReason||'')) return 'A API do Google Calendar não está ativada no projeto. Avise o desenvolvedor.';
+  if(e?.calStatus===403) return 'Sem permissão para criar eventos. Aceite o acesso ao Calendar quando o Google pedir.';
+  if(e?.calStatus===429) return 'Muitas requisições ao Google. Aguarde um minuto e tente de novo.';
+  return 'Não consegui exportar para o Google Calendar. Tente de novo.';
 }
 
+async function exportToGoogleCalendar(which) {
+  if(_calExporting) return;
+  const thisWs = weekStart(today());
+  const startDate = which==='next' ? addDaysStr(thisWs,7) : thisWs;
+  const endDate = addDaysStr(startDate,6);
+  const from = startDate > today() ? startDate : today();
+  const planned = state.workouts
+    .filter(w=>isPlanned(w) && w.date>=from && w.date<=endDate)
+    .sort((a,b)=>a.date.localeCompare(b.date));
+  const tracked = (state.calendarExport && state.calendarExport.events) || {};
+  const keep = new Set(planned.map(calEventId));
+  const stale = Object.entries(tracked).filter(([id,d])=>d>=from && d<=endDate && !keep.has(id)).map(([id])=>id);
+  if(!planned.length && !stale.length) { showToast('Nenhum treino planejado para exportar nesta semana','info'); return; }
+  if(!window._pmGetCalendarToken) { showToast('Exportação indisponível offline. Tente de novo com internet.','error'); return; }
+
+  _calExporting = true;
+  const events = {...tracked};
+  try {
+    // o popup do Google precisa abrir direto do clique: nada de await antes daqui.
+    const token = await window._pmGetCalendarToken();
+    showToast('Exportando para o Google Calendar…','info');
+    const fail = (r) => Object.assign(new Error('calendar-api'), {calStatus:r.status, calReason:r.reason});
+    let created=0, updated=0, removed=0;
+    for(const w of planned) {
+      const body = calEventBody(w);
+      let r = await calRequest(token, 'POST', null, body);
+      if(r.status===409) { r = await calRequest(token, 'PUT', body.id, body); if(r.ok) updated++; }
+      else if(r.ok) created++;
+      if(!r.ok) throw fail(r);
+      events[body.id] = w.date;
+    }
+    for(const id of stale) {
+      const r = await calRequest(token, 'DELETE', id);
+      if(!r.ok && r.status!==404 && r.status!==410) throw fail(r);
+      delete events[id]; removed++;
+    }
+    state.calendarExport = {...(state.calendarExport||{}), connected:true, events, lastExport:new Date().toISOString()};
+    save();
+    const parts = [created&&`${created} criado(s)`, updated&&`${updated} atualizado(s)`, removed&&`${removed} removido(s)`].filter(Boolean);
+    showToast(`🗓️ Google Calendar: ${parts.join(', ')}`);
+  } catch(e) {
+    console.error('Calendar export error:', e);
+    // guarda o que já foi criado, para a próxima exportação limpar/atualizar certo
+    if(Object.keys(events).length!==Object.keys(tracked).length) { state.calendarExport = {...(state.calendarExport||{}), events}; save(); }
+    showToast(calErrorMessage(e),'error');
+  } finally { _calExporting = false; }
+}
+
+// ==================== EVENTOS DE TREINO (usados na exportação para o Google Calendar) ====================
 function workoutDurationMin(w) {
   if(w.duration && w.duration > 0) return w.duration;
   // Estimate from distance + type
@@ -7069,7 +7125,7 @@ function workoutDurationMin(w) {
   return Math.round(dist * paceSec / 60) + 10; // +10min warmup buffer
 }
 
-function workoutICSTitle(w) {
+function workoutEventTitle(w) {
   const icons = {z2:'🏃',long:'🏃',interval:'⚡',progressivo:'📈',tempo:'🔥',strength:'💪',bike:'🚴',swim:'🏊',recovery:'🚶'};
   const icon = icons[w.type]||'🏃';
   if(w.type === 'strength') {
@@ -7082,7 +7138,7 @@ function workoutICSTitle(w) {
   return `${icon} ${label}${dist}`;
 }
 
-function workoutICSDescription(w) {
+function workoutEventDescription(w) {
   const lines = [];
   if(w.dist > 0) lines.push(`Distância: ${w.dist}km`);
   if(w.pace) lines.push(`Pace alvo: ${w.pace}/km`);
@@ -7095,102 +7151,6 @@ function workoutICSDescription(w) {
   lines.push('');
   lines.push('Gerado pelo Pacemaker 🏁');
   return lines.join('\n');
-}
-
-function generateICS(workouts) {
-  const now = new Date();
-  const stamp = now.toISOString().replace(/[-:]/g,'').split('.')[0]+'Z';
-
-  const events = workouts.map(w => {
-    const isWork = isWorkDay(w.date);
-    const startHour = isWork ? 19 : 8;
-    const durMin = workoutDurationMin(w);
-    const dtStart = icsDateTime(w.date, startHour);
-    const dtEnd = icsEndDateTime(w.date, startHour, durMin);
-    const uid = `${w.id||w.date}-${Date.now()}@pacemaker`;
-    const title = icsEscape(workoutICSTitle(w));
-    const desc = icsEscape(workoutICSDescription(w));
-    const category = ['strength','swim','bike'].includes(w.type) ? 'TREINO' : 'CORRIDA';
-
-    return [
-      'BEGIN:VEVENT',
-      `UID:${uid}`,
-      `DTSTAMP:${stamp}`,
-      `DTSTART:${dtStart}`,
-      `DTEND:${dtEnd}`,
-      `SUMMARY:${title}`,
-      `DESCRIPTION:${desc}`,
-      `CATEGORIES:${category}`,
-      `STATUS:TENTATIVE`,
-      'END:VEVENT'
-    ].join('\r\n');
-  });
-
-  return [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//Pacemaker//v0.8.2//EN',
-    'CALSCALE:GREGORIAN',
-    'METHOD:PUBLISH',
-    'X-WR-CALNAME:Pacemaker — Treinos',
-    'X-WR-CALDESC:Semana de treinos exportada do Pacemaker',
-    ...events,
-    'END:VCALENDAR'
-  ].join('\r\n');
-}
-
-function downloadICS(icsString, filename) {
-  const blob = new Blob([icsString], {type:'text/calendar;charset=utf-8'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename || 'pacemaker-treinos.ics';
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(()=>{ document.body.removeChild(a); URL.revokeObjectURL(url); }, 500);
-}
-
-function exportWeekToCalendar() {
-  const ws = weekStart(today());
-  const we = new Date(ws+'T12:00:00'); we.setDate(we.getDate()+6);
-  const weStr = we.toISOString().split('T')[0];
-
-  const planned = state.workouts.filter(w =>
-    isPlanned(w) && w.date >= ws && w.date <= weStr
-  ).sort((a,b) => a.date.localeCompare(b.date));
-
-  if(planned.length === 0) {
-    showToast('Nenhum treino planejado esta semana');
-    return;
-  }
-
-  const wsDate = new Date(ws+'T12:00:00');
-  const weDate = new Date(weStr+'T12:00:00');
-  const label = `${wsDate.getDate()}-${weDate.getDate()}_${weDate.toLocaleString('pt-BR',{month:'short'})}`;
-  const filename = `pacemaker_semana_${label}.ics`;
-  const ics = generateICS(planned);
-  downloadICS(ics, filename);
-  showToast(`📅 ${planned.length} treino(s) exportados!`);
-}
-
-function exportMonthToCalendar() {
-  const ms = monthStart();
-  const now = new Date();
-  const me = new Date(now.getFullYear(), now.getMonth()+1, 0).toISOString().split('T')[0];
-
-  const planned = state.workouts.filter(w =>
-    isPlanned(w) && w.date >= ms && w.date <= me
-  ).sort((a,b) => a.date.localeCompare(b.date));
-
-  if(planned.length === 0) {
-    showToast('Nenhum treino planejado este mês');
-    return;
-  }
-
-  const ics = generateICS(planned);
-  const monthName = new Date(ms+'T12:00:00').toLocaleString('pt-BR',{month:'long',year:'numeric'});
-  downloadICS(ics, `pacemaker_${monthName.replace(' ','_')}.ics`);
-  showToast(`📅 ${planned.length} treino(s) do mês exportados!`);
 }
 
 // ==================== FIREBASE CLOUD SYNC ====================
