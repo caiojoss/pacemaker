@@ -2103,6 +2103,11 @@ let state = {
   config: { raceDate:'', raceName:'Maratona', monthGoal:0, weekGoal:0, scaleStart:'', name:'', weight:0, height:0, goalType:'', workSchedule:'', customWorkDays:[] },
   workouts: [],
   chatHistory: [],
+  // v1.0 (Coach Memory): memória de longo prazo do coach — resumo contínuo
+  // das conversas + fatos duráveis extraídos (preferências, dores, limitações,
+  // rotina). Sincronizada no Firestore como o resto do state. Fato =
+  // { text, source: 'chat', createdAt }.
+  coachMemory: { summary: '', facts: [], updatedAt: '', version: 1 },
   athleteProfile: {
     goal: '',
     targetTime: '',
@@ -4084,6 +4089,23 @@ function clearGeminiKey() {
 //
 // Tudo isso é montado em buildSystemPrompt() e enviado como system_instruction
 // para a API do Gemini em sendToGemini().
+// ── Coach Memory (v1.0): bloco de memória para o system prompt ──
+// Resumo contínuo + fatos duráveis, com teto de 2.000 caracteres para o
+// prompt não crescer sem controle. Retorna '' quando não há nada memorizado.
+function buildCoachMemoryBlock() {
+  const mem = getCoachMemory();
+  const parts = [];
+  if(mem.summary) parts.push(`RESUMO DAS CONVERSAS ANTERIORES:\n${mem.summary}`);
+  const facts = (mem.facts || [])
+    .map(f => `- ${typeof f === 'string' ? f : (f.text || '')}`)
+    .filter(t => t !== '-');
+  if(facts.length) parts.push(`FATOS SOBRE O ATLETA (aprendidos nas conversas):\n${facts.join('\n')}`);
+  if(!parts.length) return '';
+  let block = `\nMEMÓRIA DO COACH (são fatos duráveis sobre o atleta — leve-os em conta nas suas respostas):\n${parts.join('\n')}`;
+  if(block.length > 2000) block = block.slice(0, 2000) + '\n[...memória cortada por limite de tamanho]';
+  return block;
+}
+
 function buildSystemPrompt() {
   const c = buildCoachContext();
   const p = state.athleteProfile||{};
@@ -4142,7 +4164,7 @@ ${raceLine}
 - Longão máximo preferido: ${p.longRunPref ? p.longRunPref+'km' : 'automático (sem limite definido)'}
 - Lesões/Histórico: ${p.injuryHistory || 'não informado'}
 - Observações do atleta: ${p.notes || 'nenhuma observação'}
-${strategyBlock}
+${strategyBlock}${buildCoachMemoryBlock()}
 CALENDÁRIO REAL DA SEMANA EM PLANEJAMENTO — fonte: isWorkDay(), já calculado pelo sistema.
 NUNCA infira ou recalcule trabalho/folga a partir do tipo de escala (ex: "2x2") — use exatamente os
 dias abaixo, tal como estão, mesmo que pareçam não seguir um padrão simples de alternância:
@@ -5892,6 +5914,8 @@ async function sendToCoach(userText) {
     state.chatHistory.push(msg);
     if(state.chatHistory.length>60) state.chatHistory=state.chatHistory.slice(-60);
     save(); renderChatMsgs();
+    // v1.0 (Coach Memory): captura em segundo plano (best-effort, não bloqueia)
+    captureCoachMemory(userText, text);
     // Abre sozinho só na chegada da resposta e se o atleta ainda está no Coach.
     if(plan && document.getElementById('sec-coach').classList.contains('active') && getCoachPlanSessions(plan).length) {
       openStructuredCoachPlan(msg);
@@ -6073,6 +6097,108 @@ async function callGeminiViaProxy({ systemPrompt, history, userText, model, temp
   const err = new Error(friendly);
   err.handled = true;
   throw err;
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// COACH MEMORY (v1.0) — captura assíncrona e best-effort
+// ════════════════════════════════════════════════════════════════════════
+// Roda SOMENTE em REMOTE_CONFIG: as chamadas passam pelo proxy e contam no
+// limite diário dele. No LOCAL_GEMINI o usuário usa a própria chave — não
+// gastamos a cota dele nem a do servidor. Falhas são silenciosas (log no
+// console): a memória nunca quebra o chat.
+function coachMemoryEnabled() {
+  return typeof AI_BACKEND_MODE !== 'undefined' && AI_BACKEND_MODE === 'REMOTE_CONFIG';
+}
+
+// Garante a estrutura mesmo para states salvos antes da v1.0 (localStorage
+// antigo ou documento do Firestore sem coachMemory).
+function getCoachMemory() {
+  if(!state.coachMemory || typeof state.coachMemory !== 'object') {
+    state.coachMemory = { summary: '', facts: [], updatedAt: '', version: 1 };
+  }
+  if(!Array.isArray(state.coachMemory.facts)) state.coachMemory.facts = [];
+  if(typeof state.coachMemory.summary !== 'string') state.coachMemory.summary = '';
+  return state.coachMemory;
+}
+
+// Normaliza texto para comparação de duplicados.
+function normalizeFactText(t) {
+  return (t || '').toLowerCase().replace(/[^a-z0-9à-ÿ\s]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+// Resumo contínuo: se o histórico passou de 40 mensagens, resume as 15
+// mais antigas, mescla com o resumo existente e remove as mensagens
+// resumidas do histórico. Auto-limitante: após resumir, o histórico cai
+// 15 mensagens e só volta a resumir quando passar de 40 de novo.
+async function maybeSummarizeCoachHistory() {
+  if(!coachMemoryEnabled()) return;
+  if(state.chatHistory.length <= 40) return;
+  const mem = getCoachMemory();
+  const toSummarize = state.chatHistory.slice(0, 15);
+  const text = toSummarize.map(m => `${m.role === 'coach' ? 'Coach' : 'Atleta'}: ${m.text}`).join('\n');
+  try {
+    const { reply } = await callGeminiViaProxy({
+      systemPrompt: 'Você resume conversas entre um atleta e seu coach de corrida. Responda APENAS com um resumo factual em português, em até 8 linhas, cobrindo: preferências do atleta, dores ou lesões mencionadas, limitações, rotina de treino e decisões tomadas. Não invente nada que não esteja no texto.',
+      history: [],
+      userText: `RESUMO ANTERIOR (pode estar vazio):\n${mem.summary || '(vazio)'}\n\nCONVERSAS PARA RESUMIR:\n${text}\n\nEscreva o resumo atualizado e consolidado.`,
+      model: 'gemini-2.5-flash',
+      temperature: 0.3,
+      maxOutputTokens: 1024
+    });
+    if(reply && reply.trim()) {
+      mem.summary = reply.trim().slice(0, 2000);
+      mem.updatedAt = new Date().toISOString();
+      state.chatHistory = state.chatHistory.slice(15);
+      save();
+    }
+  } catch(e) {
+    console.warn('[Coach Memory] resumo contínuo falhou (best-effort):', e.message);
+  }
+}
+
+// Extração de fatos: após cada resposta do coach, extrai fatos duráveis
+// da última troca (mensagem do usuário + resposta do coach). Mescla sem
+// duplicar (texto normalizado em minúsculas), limite de 30 fatos.
+async function maybeExtractCoachFacts(userText, coachText) {
+  if(!coachMemoryEnabled()) return;
+  const mem = getCoachMemory();
+  try {
+    const { reply } = await callGeminiViaProxy({
+      systemPrompt: 'Você extrai fatos duráveis sobre um atleta a partir de uma conversa com seu coach de corrida. Responda APENAS com JSON válido, sem markdown: {"facts": ["..."]}. Cada fato é uma frase curta em português. Extraia SOMENTE fatos duráveis: preferências de treino, dores ou lesões, limitações físicas, rotina de trabalho e disponibilidade, metas. Se não houver nenhum fato durável, responda {"facts": []}. Nunca invente fatos.',
+      history: [],
+      userText: `Atleta: ${userText}\nCoach: ${coachText}`,
+      model: 'gemini-2.5-flash',
+      temperature: 0.3,
+      maxOutputTokens: 1024
+    });
+    const clean = (reply || '').replace(/```json|```/g, '').trim();
+    const parsed = JSON.parse(clean);
+    const incoming = Array.isArray(parsed && parsed.facts) ? parsed.facts : [];
+    const seen = new Set(mem.facts.map(f => normalizeFactText(typeof f === 'string' ? f : f.text)));
+    let changed = false;
+    for(const raw of incoming) {
+      const text = typeof raw === 'string' ? raw.trim() : '';
+      if(!text || text.length > 200) continue;
+      if(seen.has(normalizeFactText(text))) continue;
+      seen.add(normalizeFactText(text));
+      mem.facts.push({ text, source: 'chat', createdAt: new Date().toISOString() });
+      changed = true;
+    }
+    if(changed) {
+      if(mem.facts.length > 30) mem.facts = mem.facts.slice(-30);
+      mem.updatedAt = new Date().toISOString();
+      save();
+    }
+  } catch(e) {
+    console.warn('[Coach Memory] extração de fatos falhou (best-effort):', e.message);
+  }
+}
+
+// Dispara as duas capturas em segundo plano, sem bloquear o chat.
+function captureCoachMemory(userText, coachText) {
+  if(!coachMemoryEnabled()) return;
+  maybeExtractCoachFacts(userText, coachText).catch(()=>{});
+  maybeSummarizeCoachHistory().catch(()=>{});
 }
 
 async function sendMock(text) {
@@ -7316,6 +7442,7 @@ function buildCloudPayload() {
     stravaConfig: state.stravaConfig,  // clientId + connected flag + athlete meta (no tokens)
     geminiKeyEncrypted: rawKey ? geminiKeyToCloud(rawKey) : null,
     chatHistory: state.chatHistory, // Sync chat history across devices
+    coachMemory: state.coachMemory || { summary: '', facts: [], updatedAt: '', version: 1 }, // v1.0 (Coach Memory)
     onboardingDone: state.onboardingDone || false, // v0.9.0
     aiStrategy: state.aiStrategy || null, // v0.9.2
     weeklyTargets: state.weeklyTargets || {} // v1.0 (Commit E)
@@ -7370,6 +7497,15 @@ async function downloadFromCloud() {
       if(data.workouts)       state.workouts       = data.workouts;
       if(data.athleteProfile) state.athleteProfile = { ...state.athleteProfile, ...data.athleteProfile };
       if(data.chatHistory)    state.chatHistory    = data.chatHistory;
+      // v1.0 (Coach Memory): default vazio para usuários existentes, sem quebrar o sync
+      if(data.coachMemory && typeof data.coachMemory === 'object') {
+        state.coachMemory = {
+          summary: typeof data.coachMemory.summary === 'string' ? data.coachMemory.summary : '',
+          facts: Array.isArray(data.coachMemory.facts) ? data.coachMemory.facts : [],
+          updatedAt: data.coachMemory.updatedAt || '',
+          version: 1
+        };
+      }
       if(typeof data.onboardingDone === 'boolean') state.onboardingDone = data.onboardingDone; // v0.9.0
       if(data.aiStrategy)     state.aiStrategy     = data.aiStrategy; // v0.9.2
       if(data.weeklyTargets)  state.weeklyTargets  = data.weeklyTargets; // v1.0 (Commit E)
