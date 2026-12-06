@@ -5953,13 +5953,12 @@ async function callCoachAI({ systemPrompt, history, userText }) {
       const err = new Error('Coach IA não está configurado ainda. Aguarde a ativação pelo admin.');
       err.handled = true; throw err;
     }
-    // v1.0: a chave do admin não vai mais para o navegador — a chamada
-    // passa pelo proxy /api/gemini/generate (ver callGeminiViaProxy).
-    return await callGeminiViaProxy({
-      systemPrompt, history, userText,
-      model: remoteGeminiConfig.model,
-      temperature: remoteGeminiConfig.temperature
-    });
+    // Rollback 2026-12-06: o proxy /api/gemini/generate devolvia 401 mesmo
+    // com o token renovado — o Coach ficava inutilizável. Volta a chamada
+    // direta com a chave do Remote Config, como funcionava antes da v1.0.
+    // O proxy continua no repo (api/gemini/generate.js); reativar depois
+    // que o 401 for investigado.
+    return await callGeminiDirect(remoteGeminiConfig.apiKey, systemPrompt, history, userText, remoteGeminiConfig.model, remoteGeminiConfig.temperature);
   }
 
   // ── [LOCAL_GEMINI] fallback legacy ────────────────────────────────────
@@ -9340,17 +9339,9 @@ async function generateStrategyAI({ profile, weekKm }) {
   return await generateInitialTrainingStrategyLegacy(profile, weekKm);
 }
 
-// v1.0: busca o texto bruto da estratégia — via proxy no REMOTE_CONFIG
-// (quando o usuário não tem chave própria), via chamada direta quando o
-// usuário tem chave própria (LOCAL_GEMINI).
+// Rollback 2026-12-06: volta a chamada direta (ver callCoachAI) — o proxy
+// devolvia 401 mesmo com token renovado.
 async function fetchStrategyText(prompt, key) {
-  const localKey = localStorage.getItem(GEMINI_KEY) || '';
-  if(AI_BACKEND_MODE === 'REMOTE_CONFIG' && !localKey) {
-    const { reply } = await callGeminiViaProxy({
-      userText: prompt, model: 'gemini-2.5-flash', temperature: 0.4, maxOutputTokens: 1024
-    });
-    return reply || '';
-  }
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`,
     { method:'POST', headers:{'Content-Type':'application/json'},
