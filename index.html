@@ -5953,12 +5953,13 @@ async function callCoachAI({ systemPrompt, history, userText }) {
       const err = new Error('Coach IA não está configurado ainda. Aguarde a ativação pelo admin.');
       err.handled = true; throw err;
     }
-    return await callGeminiDirect(
-      remoteGeminiConfig.apiKey,
+    // v1.0: a chave do admin não vai mais para o navegador — a chamada
+    // passa pelo proxy /api/gemini/generate (ver callGeminiViaProxy).
+    return await callGeminiViaProxy({
       systemPrompt, history, userText,
-      remoteGeminiConfig.model,
-      remoteGeminiConfig.temperature
-    );
+      model: remoteGeminiConfig.model,
+      temperature: remoteGeminiConfig.temperature
+    });
   }
 
   // ── [LOCAL_GEMINI] fallback legacy ────────────────────────────────────
@@ -6031,6 +6032,43 @@ async function callGeminiDirect(key, systemPrompt, history, userText, model='gem
     friendly = '⚠️ O Coach está temporariamente indisponível.\nEstamos enfrentando uma alta demanda no serviço de IA. Tente novamente em alguns instantes.';
   } else {
     friendly = `⚠️ Gemini: ${msg}. Tente novamente.`;
+  }
+  const err = new Error(friendly);
+  err.handled = true;
+  throw err;
+}
+
+// ── Implementação REMOTE_CONFIG (v1.0): chamada ao proxy serverless ──
+// O navegador nunca vê a GEMINI_API_KEY: ela fica no servidor (Vercel).
+// A auth é o Firebase ID Token do usuário logado. O retorno tem o mesmo
+// formato de callGeminiDirect ({reply}), então nada muda para quem chama.
+// O modo LOCAL_GEMINI (chave própria do usuário) continua usando
+// callGeminiDirect e não passa por aqui.
+async function callGeminiViaProxy({ systemPrompt, history, userText, model, temperature, maxOutputTokens }) {
+  const currentUser = (typeof fbAuth !== 'undefined' && fbAuth.currentUser) || null;
+  if(!currentUser) {
+    const err = new Error('Faça login para usar o Coach IA.');
+    err.handled = true; throw err;
+  }
+  const idToken = await currentUser.getIdToken();
+  const res = await fetch('/api/gemini/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${idToken}` },
+    body: JSON.stringify({ systemPrompt, history, userText, model, temperature, maxOutputTokens })
+  });
+  if(res.ok) {
+    const data = await res.json();
+    return { reply: data.reply || 'Não recebi resposta do Coach.' };
+  }
+  const errBody = await res.json().catch(()=>({}));
+  const msg = errBody.message || 'Erro desconhecido';
+  let friendly;
+  if(res.status === 401) {
+    friendly = '⚠️ Sessão expirada. Faça login novamente para usar o Coach IA.';
+  } else if(res.status === 429) {
+    friendly = `⚠️ ${msg}`;
+  } else {
+    friendly = `⚠️ Coach: ${msg}. Tente novamente.`;
   }
   const err = new Error(friendly);
   err.handled = true;
@@ -9284,6 +9322,30 @@ async function generateStrategyAI({ profile, weekKm }) {
   return await generateInitialTrainingStrategyLegacy(profile, weekKm);
 }
 
+// v1.0: busca o texto bruto da estratégia — via proxy no REMOTE_CONFIG
+// (quando o usuário não tem chave própria), via chamada direta quando o
+// usuário tem chave própria (LOCAL_GEMINI).
+async function fetchStrategyText(prompt, key) {
+  const localKey = localStorage.getItem(GEMINI_KEY) || '';
+  if(AI_BACKEND_MODE === 'REMOTE_CONFIG' && !localKey) {
+    const { reply } = await callGeminiViaProxy({
+      userText: prompt, model: 'gemini-2.5-flash', temperature: 0.4, maxOutputTokens: 1024
+    });
+    return reply || '';
+  }
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`,
+    { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        contents: [{role:'user', parts:[{text: prompt}]}],
+        generationConfig: { maxOutputTokens: 1024, temperature: 0.4, thinkingConfig: { thinkingBudget: 0 } }
+      }) }
+  );
+  if(!res.ok) return '';
+  const data2 = await res.json();
+  return data2.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('')||'';
+}
+
 // ── Implementação LOCAL_GEMINI: chamada direta ao Gemini com key local ──
 async function generateInitialTrainingStrategyLegacy(data, weekKm) {
   const key = getGeminiKey();
@@ -9331,24 +9393,12 @@ Responda APENAS com JSON válido, sem markdown, sem texto extra:
 }`;
 
   try {
-    const res = await Promise.race([
-      fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`,
-        {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({
-            contents: [{role:'user', parts:[{text: prompt}]}],
-            generationConfig: { maxOutputTokens: 1024, temperature: 0.4, thinkingConfig: { thinkingBudget: 0 } }
-          })
-        }
-      ),
+    const raw = await Promise.race([
+      fetchStrategyText(prompt, key),
       new Promise((_,rej) => setTimeout(()=>rej(new Error('timeout')), 12000))
     ]);
 
-    if(!res.ok) return null;
-    const data2 = await res.json();
-    const raw = data2.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('')||'';
+    if(!raw) return null;
     const clean = raw.replace(/```json|```/g,'').trim();
     const parsed = JSON.parse(clean);
 
