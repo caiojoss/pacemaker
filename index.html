@@ -6058,12 +6058,22 @@ async function callGeminiViaProxy({ systemPrompt, history, userText, model, temp
       : 'Faça login para usar o Coach IA.');
     err.handled = true; throw err;
   }
-  const idToken = await currentUser.getIdToken();
-  const res = await fetch('/api/gemini/generate', {
+  const postToProxy = (token) => fetch('/api/gemini/generate', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${idToken}` },
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
     body: JSON.stringify({ systemPrompt, history, userText, model, temperature, maxOutputTokens })
   });
+  let res = await postToProxy(await currentUser.getIdToken());
+  if(res.status === 401) {
+    // O token em cache pode estar expirado e o SDK nem sempre o renova
+    // sozinho antes da chamada — força a renovação e tenta uma única vez
+    // antes de pedir login ao usuário.
+    try {
+      res = await postToProxy(await currentUser.getIdToken(true));
+    } catch(e) {
+      console.warn('[proxy] Falha ao renovar o token:', e.message);
+    }
+  }
   if(res.ok) {
     const data = await res.json();
     return { reply: data.reply || 'Não recebi resposta do Coach.' };
