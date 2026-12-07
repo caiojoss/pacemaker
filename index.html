@@ -2022,6 +2022,7 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
         <span id="cpm-sessions" style="color:var(--text2)">--</span>
       </div>
     </div>
+    <div id="cpm-warnings" style="display:none;padding:10px 12px;margin-bottom:16px;border-left:3px solid var(--orange);background:var(--surface2);border-radius:var(--r-sm);font-size:12px;line-height:1.5;color:var(--text2)"></div>
     <!-- Actions -->
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
       <button class="btn btn-ghost" onclick="closeModal('modal-coach-plan')">Cancelar</button>
@@ -4187,6 +4188,9 @@ pausa; (2) se sente alguma dor agora; (3) quantos dias consegue treinar na seman
 - Se faltar algo, faça só as perguntas que faltam (todas na mesma mensagem, curtas) e NÃO envie bloco de plano.
 - Se já tiver tudo, ou o atleta pedir o plano mesmo assim, monte o plano.
 - Se houver dor atual, seja conservador e recomende avaliação profissional.
+- Com dor atual: sem longão, sem tiros/progressivo/tempo e volume bem abaixo do normal; só rodagem leve, descanso ou força leve.
+- Treinos fortes (long, interval, progressivo, tempo) nunca em dias seguidos, contando o dia anterior à semana.
+- Após 2 ou mais semanas sem correr, o volume da semana não passa da última semana com volume real.
 - Fadiga 0 ou ausente significa falta de dados, não que o atleta está descansado ou em forma.
 
 PLANO DE TREINO (formato obrigatório):
@@ -4566,6 +4570,14 @@ function buildPlanOvershootNote(total, goal) {
   return `<br/><span style="color:var(--orange)">⚠ O plano ultrapassa a meta em ${(total-goal).toFixed(1)}km. Use "Ajustar parâmetros" (corrida mínima, longão) ou a versão conservadora.</span>`;
 }
 
+function buildPlanSafetyNotes(feeling, asked, used, extra=[]) {
+  const notes = [];
+  if(feeling==='tired') notes.push(`Cansado: sem treino de qualidade e volume reduzido de ${asked}km para ${used}km.`);
+  if(feeling==='pain') notes.push(`Com dor: sem longão nem treino de qualidade e volume reduzido de ${asked}km para ${used}km. Se a dor persistir ou piorar, procure um profissional antes de treinar.`);
+  (extra||[]).forEach(n=>notes.push(n));
+  return notes.map(n=>`<br/><span style="color:var(--orange)">⚠ ${n}</span>`).join('');
+}
+
 function selectParam(key, val, btn) {
   planParams[key] = val;
   const row = btn.closest('[id$="-row"]') || btn.parentElement;
@@ -4721,10 +4733,27 @@ function getSuggestedWeeklyTarget(p = WEEKLY_TARGET_ENGINE_PARAMS) {
   const h = get8WeekStats(); // 8 semanas, mais antiga -> mais recente
   // A última posição (h[7]) é a semana ATUAL (em andamento) — nunca uma
   // semana "fechada". Semanas fechadas são h[0..6].
-  const semanasFechadas = h.slice(0, 7).map(w => w.km).filter(km => km > 0);
-
-  if (semanasFechadas.length === 0) {
+  const fechadasBrutas = h.slice(0, 7).map(w => w.km);
+  // Zeros ANTES da primeira corrida são "sem histórico" (usuário novo) e saem.
+  // Zeros DEPOIS dela são pausa de verdade e contam — antes eram descartados,
+  // então quem voltava de 2+ semanas parado recebia a meta do volume antigo.
+  const primeira = fechadasBrutas.findIndex(km => km > 0);
+  if (primeira < 0) {
     return { status: 'sem_dados', targetKm: null, motivo: 'Nenhuma semana fechada com volume registrado.' };
+  }
+  const semanasFechadas = fechadasBrutas.slice(primeira);
+  let pausaSemanas = 0;
+  for (let i = semanasFechadas.length - 1; i >= 0 && semanasFechadas[i] === 0; i--) pausaSemanas++;
+  const ultimaComVolume = [...semanasFechadas].reverse().find(km => km > 0);
+  // PROVISÓRIO: limiar de 2 semanas e "não passar do último volume real" são regras
+  // conservadoras do app, não números do livro. Pendente: tabela de retorno de pausa
+  // (Daniels, The Running Formula) — substituir quando as páginas forem fornecidas.
+  if (pausaSemanas >= 2) {
+    return {
+      status: 'retorno', targetKm: ultimaComVolume, capacidadeSemanal: ultimaComVolume,
+      tendencia: 'pausa', incremento: 0, pausaSemanas, pendenteFonte: true,
+      motivo: `retorno após ${pausaSemanas} semanas sem correr: teto = última semana com volume (${ultimaComVolume}km), sem incremento`
+    };
   }
 
   const recentesParaCapacidade = semanasFechadas.length >= 3
@@ -4733,12 +4762,20 @@ function getSuggestedWeeklyTarget(p = WEEKLY_TARGET_ENGINE_PARAMS) {
   const capacidadeSemanal = recentesParaCapacidade.length >= 2
     ? medianaSimples(recentesParaCapacidade)
     : recentesParaCapacidade[0];
+  if (!(capacidadeSemanal > 0)) {
+    return {
+      status: 'retorno', targetKm: ultimaComVolume, capacidadeSemanal: ultimaComVolume,
+      tendencia: 'pausa', incremento: 0, pausaSemanas, pendenteFonte: true,
+      motivo: `semanas recentes sem volume: teto = última semana com volume (${ultimaComVolume}km), sem incremento`
+    };
+  }
 
   let tendencia = 'insuficiente';
   if (semanasFechadas.length >= 2) {
     const [prev, curr] = semanasFechadas.slice(-2);
-    const variacao = (curr - prev) / prev;
-    if (variacao >= p.tendenciaSubindoPct) tendencia = 'subindo';
+    const variacao = prev > 0 ? (curr - prev) / prev : 0;
+    if (prev <= 0) tendencia = 'insuficiente';
+    else if (variacao >= p.tendenciaSubindoPct) tendencia = 'subindo';
     else if (variacao <= p.tendenciaCaindoPct) tendencia = 'caindo';
     else tendencia = 'estável';
   }
@@ -4748,7 +4785,10 @@ function getSuggestedWeeklyTarget(p = WEEKLY_TARGET_ENGINE_PARAMS) {
   else if (tendencia === 'estável' || tendencia === 'insuficiente') incremento = capacidadeSemanal * p.incrementoEstavelPct;
   // 'caindo' -> incremento permanece 0 (manter, não reduzir — motor não sabe a causa da queda)
 
-  const targetKm = parseFloat((capacidadeSemanal + incremento).toFixed(1));
+  let targetKm = parseFloat((capacidadeSemanal + incremento).toFixed(1));
+  // Queda brusca (tendência 'caindo'): o motor não sabe a causa (lesão, viagem, doença),
+  // então não volta ao patamar anterior — o teto é a última semana fechada.
+  if (tendencia === 'caindo') targetKm = Math.min(targetKm, ultimaComVolume);
 
   return {
     status: 'calibrado', targetKm, capacidadeSemanal, tendencia,
@@ -4776,7 +4816,7 @@ function resolveWeeklyTargetSuggestion(weekKey) {
     if (persisted.persisted) return persisted.targetKm;
   }
   const r = getSuggestedWeeklyTarget();
-  return r.status === 'calibrado' ? r.targetKm : (state.config.weekGoal || 52);
+  return (r.status === 'calibrado' || r.status === 'retorno') ? r.targetKm : (state.config.weekGoal || 52);
 }
 
 // v1.0 (Issue 01): weekKey da semana atualmente selecionada para
@@ -4918,7 +4958,7 @@ function previewWeekPlan() {
   // em confirmPlan(), sem confundir "não mexi no campo" com "aceitei de propósito".
   // v1.0 (Issue 01): passa targetWs para que um target já confirmado para
   // esta semana específica prevaleça sobre uma nova sugestão do motor.
-  const kmGoal = parseFloat(document.getElementById('plan-km-goal').value)||resolveWeeklyTargetSuggestion(targetWs);
+  const kmGoalAsked = parseFloat(document.getElementById('plan-km-goal').value)||resolveWeeklyTargetSuggestion(targetWs);
   // v1.0 (Issue 01 — Risco/Pendência 1): quando o campo NÃO foi tocado pelo
   // usuário, o número exibido pode ter duas origens bem diferentes: (a) uma
   // sugestão fresca do motor (não há target persistido para esta semana), ou
@@ -4934,6 +4974,9 @@ function previewWeekPlan() {
     ? 'manual'
     : (persistedForWeek.persisted ? persistedForWeek.source : 'suggested');
   const feeling = document.getElementById('plan-feeling').value;
+  // Cansado/com dor: a semana é planejada (e a meta gravada) com volume reduzido.
+  const feelingFactor = FEELING_VOLUME_FACTOR[feeling] || 1;
+  const kmGoal = feelingFactor < 1 ? Math.round(kmGoalAsked * feelingFactor) : kmGoalAsked;
   const notes = document.getElementById('plan-notes').value.trim();
   const c = buildCoachContext();
 
@@ -4994,7 +5037,8 @@ function previewWeekPlan() {
     `Intensidade: <strong>${{conservative:'Conservador',standard:'Padrão',aggressive:'Agressivo'}[planParams.intensity]}</strong> · `+
     `Prioridade: <strong>${{volume:'Volume',rhythm:'Ritmo',recovery:'Recuperação'}[planParams.priority]}</strong><br/>`+
     (useLastWeekRef?`Ref semana passada: ${c.lastWeek.km}km considerados na progressão.`:'') +
-    buildPlanOvershootNote(actualTotal, kmGoal);
+    buildPlanOvershootNote(actualTotal, kmGoal) +
+    buildPlanSafetyNotes(feeling, kmGoalAsked, kmGoal, plan.safetyNotes);
 
   // Save snapshot so restoreStandardPreview can fully restore
   pendingPlan._stdSnapshot = {subtitle: stdSubtitle, list: stdList, summary: stdSummary};
@@ -5203,6 +5247,57 @@ function getLongRunTarget(diasParaProva, goalType, p = LONG_RUN_ENGINE_PARAMS) {
   };
 }
 
+// ==================== DIAS DUROS ====================
+// Longão, tiros, progressivo e tempo são treinos "duros": nunca em dias seguidos.
+// Regra de espaçamento conservadora do app (sem número de livro) — o vizinho pode
+// estar no plano que está sendo montado, em um treino já feito ou em outra semana.
+const HARD_RUN_TYPES = ['long','interval','progressivo','tempo'];
+// Fator de volume por disposição. Reaproveita os multiplicadores que já existiam em
+// generateWeekPlan (tired 0.75 / pain 0.5) — antes só afetavam a distribuição por dia,
+// e balanceWeeklyLoad voltava o total para a meta cheia. PROVISÓRIO: valores do app,
+// não do livro; revisar quando houver critério de dor/fadiga fornecido (Daniels).
+const FEELING_VOLUME_FACTOR = {tired:0.75, pain:0.5};
+
+// Avisos de segurança para planos montados fora do generateWeekPlan (popup do Coach e
+// "Editar a semana"): o usuário pode ter colado dois treinos fortes ou passado do teto
+// de retorno. Só avisa — a decisão continua dele.
+function getPlanSafetyWarnings(items) {
+  const warns = [];
+  const inc = (items||[]).filter(w=>w.include!==false);
+  // datas que o popup controla (marcadas ou não): o que há nelas hoje será substituído/removido
+  const mine = new Set((items||[]).map(w=>w.date));
+  const isHard = w => HARD_RUN_TYPES.includes(w.type) && (w.dist||0)>0;
+  const hardDates = new Map();
+  inc.filter(isHard).forEach(w=>hardDates.set(w.date,w));
+  // treinos fortes já registrados/planejados fora do que está no popup (ex.: longão de ontem)
+  state.workouts.filter(w=>!w.missed && !mine.has(w.date) && isHard(w)).forEach(w=>{ if(!hardDates.has(w.date)) hardDates.set(w.date,w); });
+  const fmt = d => `${Number(d.slice(8))}/${Number(d.slice(5,7))}`;
+  const nome = w => typeLabel(w.type);
+  inc.filter(isHard).forEach(w=>{
+    const next = hardDates.get(addDaysStr(w.date,1));
+    const prev = hardDates.get(addDaysStr(w.date,-1));
+    if(next) warns.push(`Treinos fortes em dias seguidos: ${nome(w)} (${fmt(w.date)}) e ${nome(next)} (${fmt(next.date)}). Separe por pelo menos 1 dia.`);
+    if(prev && !mine.has(prev.date)) warns.push(`Treinos fortes em dias seguidos: ${nome(prev)} (${fmt(prev.date)}) e ${nome(w)} (${fmt(w.date)}). Separe por pelo menos 1 dia.`);
+  });
+  const r = getSuggestedWeeklyTarget();
+  const total = inc.reduce((a,w)=>a+(COACH_RUN_TYPES.includes(w.type)?(w.dist||0):0),0);
+  if(r.status==='retorno' && total > r.targetKm) warns.push(`Você voltou de ${r.pausaSemanas||'várias'} semanas sem correr: o teto sugerido é ${r.targetKm}km e este plano tem ${total.toFixed(1)}km.`);
+  return warns;
+}
+
+function hasHardNeighbor(dateStr, plan, picked=[]) {
+  const inPlan = new Set(plan.map(p=>p.date));
+  return [-1,1].some(delta=>{
+    const ds = addDaysStr(dateStr, delta);
+    if(picked.includes(ds)) return true;
+    if(inPlan.has(ds)) {
+      const p = plan.find(x=>x.date===ds);
+      return HARD_RUN_TYPES.includes(p.workout?.type) || HARD_RUN_TYPES.includes(p.done?.type);
+    }
+    return state.workouts.some(w=>w.date===ds && !w.missed && HARD_RUN_TYPES.includes(w.type));
+  });
+}
+
 // ==================== GENERATE WEEK PLAN ====================
 function generateWeekPlan(weekDays, kmGoal, feeling, notes, ctx, useRef=false, params=planParams) {
   // v1.0 (Zone Engine Commit 2): calculado uma única vez por chamada da
@@ -5240,9 +5335,12 @@ function generateWeekPlan(weekDays, kmGoal, feeling, notes, ctx, useRef=false, p
   const floorKm = getPlanMinRunKm(params, kmGoal);
 
   // 1. Long run
+  const safetyNotes = [];
+  const weekendFirst = [...freeOffDays.filter(d=>[6,0].includes(new Date(d.date+'T12:00:00').getDay())), ...freeOffDays.filter(d=>![6,0].includes(new Date(d.date+'T12:00:00').getDay()))];
   let longDay = (feeling!=='pain' && params.longMode!=='none') ? (
-    freeOffDays.find(d=>[6,0].includes(new Date(d.date+'T12:00:00').getDay()))||freeOffDays[0]
+    weekendFirst.find(d=>!hasHardNeighbor(d.date, plan)) || null
   ) : null;
+  if(!longDay && feeling!=='pain' && params.longMode!=='none' && freeOffDays.length) safetyNotes.push('Sem longão: não há folga livre longe de outro treino forte.');
   if(longDay) {
     // v1.0 (Commit D): fonte única da distância — getLongRunTarget(). Não usa
     // mais planKm/kmGoal (meta semanal NUNCA determina o longão) nem
@@ -5280,7 +5378,16 @@ function generateWeekPlan(weekDays, kmGoal, feeling, notes, ctx, useRef=false, p
 
   // 2. Quality sessions
   // v1.0 (PR planner): treino de qualidade só com meta semanal que o comporte.
-  const qualityDays = kmGoal >= PLAN_SMALL_WEEK_KM ? freeOffDays.filter(d=>d!==longDay).slice(0, qualityCount) : [];
+  const qualityDays = [];
+  if(kmGoal >= PLAN_SMALL_WEEK_KM) {
+    const picked = longDay ? [longDay.date] : [];
+    for(const d of freeOffDays) {
+      if(qualityDays.length >= qualityCount) break;
+      if(d===longDay || hasHardNeighbor(d.date, plan, picked)) continue;
+      qualityDays.push(d); picked.push(d.date);
+    }
+    if(qualityDays.length < qualityCount && freeOffDays.filter(d=>d!==longDay).length >= qualityCount) safetyNotes.push('Treino de qualidade omitido para não ficar colado no longão ou em outro treino forte.');
+  }
   qualityDays.forEach((d,qi)=>{
     if(feeling==='pain'||feeling==='tired') return;
     const dist = Math.round(Math.min(14, Math.max(8, planKm * 0.2)));
@@ -5353,6 +5460,8 @@ function generateWeekPlan(weekDays, kmGoal, feeling, notes, ctx, useRef=false, p
 
   // 5. Load balance: adjust Z2 days to hit km goal (usa planKm = volume a distribuir, não o total da semana)
   balanceWeeklyLoad(plan, planKm, fatigueMultiplier, floorKm);
+
+  plan.safetyNotes = safetyNotes;
 
   // 6. Race adjustment
   if(hasRace&&freeDays.length>0) {
@@ -8125,6 +8234,12 @@ function updateCpmSummary() {
   const elSess = document.getElementById('cpm-sessions');
   if(elTotal) elTotal.textContent = total.toFixed(1)+' km';
   if(elSess) elSess.textContent = sessions+' sessões';
+  const elWarn = document.getElementById('cpm-warnings');
+  if(elWarn) {
+    const warns = getPlanSafetyWarnings(_coachPlanData.workouts);
+    elWarn.style.display = warns.length ? 'block' : 'none';
+    elWarn.innerHTML = warns.map(t=>`⚠ ${t.replace(/&/g,'&amp;').replace(/</g,'&lt;')}`).join('<br/>');
+  }
 }
 
 function confirmCoachPlan() {
