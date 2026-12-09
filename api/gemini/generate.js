@@ -101,24 +101,52 @@ function usageBump(key) {
 }
 
 // ── Validação do Firebase ID Token ───────────────────────────────────────
+// Retorna { ok: true, uid } ou { ok: false, code }, para que o handler
+// distinga as causas do erro (diagnóstico do 401 — Fase 1 do Security Sprint):
+//   - 'AUTH_PROVIDER_UNAVAILABLE': não foi possível falar com o serviço de
+//     validação (falha de rede). NÃO é token inválido: o usuário não deve
+//     receber "faça login novamente" por uma falha externa (503).
+//   - 'INVALID_TOKEN': token rejeitado pelo provedor ou com aud/iss/exp/sub
+//     incompatíveis com o projeto (401).
 async function verifyIdToken(idToken) {
   const projectId = process.env.FIREBASE_PROJECT_ID || 'pacemaker-85909';
-  let info;
+  let r;
   try {
-    const r = await fetch(
+    r = await fetch(
       `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
     );
-    if (!r.ok) return null;
+  } catch (e) {
+    console.error('[gemini/generate] AUTH_PROVIDER_UNAVAILABLE: falha de rede ao validar ID Token:', e.message);
+    return { ok: false, code: 'AUTH_PROVIDER_UNAVAILABLE' };
+  }
+  if (!r.ok) {
+    console.error('[gemini/generate] INVALID_TOKEN: tokeninfo respondeu HTTP', r.status);
+    return { ok: false, code: 'INVALID_TOKEN' };
+  }
+  let info;
+  try {
     info = await r.json();
   } catch (e) {
-    console.error('[gemini/generate] Falha ao validar ID Token:', e.message);
-    return null;
+    console.error('[gemini/generate] INVALID_TOKEN: resposta do tokeninfo não é JSON.');
+    return { ok: false, code: 'INVALID_TOKEN' };
   }
-  if (!info || info.aud !== projectId) return null;
-  if (info.iss !== `https://securetoken.google.com/${projectId}`) return null;
-  if (!info.exp || Number(info.exp) * 1000 <= Date.now()) return null;
-  if (!info.sub) return null;
-  return { uid: info.sub };
+  if (!info || info.aud !== projectId) {
+    console.error('[gemini/generate] INVALID_TOKEN: aud incompatível com o projeto.');
+    return { ok: false, code: 'INVALID_TOKEN' };
+  }
+  if (info.iss !== `https://securetoken.google.com/${projectId}`) {
+    console.error('[gemini/generate] INVALID_TOKEN: iss incompatível com o projeto.');
+    return { ok: false, code: 'INVALID_TOKEN' };
+  }
+  if (!info.exp || Number(info.exp) * 1000 <= Date.now()) {
+    console.error('[gemini/generate] INVALID_TOKEN: token expirado.');
+    return { ok: false, code: 'INVALID_TOKEN' };
+  }
+  if (!info.sub) {
+    console.error('[gemini/generate] INVALID_TOKEN: token sem sub.');
+    return { ok: false, code: 'INVALID_TOKEN' };
+  }
+  return { ok: true, uid: info.sub };
 }
 
 // ── Validação do corpo ───────────────────────────────────────────────────
@@ -179,8 +207,8 @@ module.exports = async function handler(req, res) {
   // falha de forma explícita (500), nunca tenta usar outra fonte.
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    console.error('[gemini/generate] GEMINI_API_KEY ausente em process.env.');
-    res.status(500).json({ message: 'Configuração do servidor incompleta.' });
+    console.error('[gemini/generate] SERVER_CONFIG: GEMINI_API_KEY ausente em process.env.');
+    res.status(500).json({ code: 'SERVER_CONFIG', message: 'Configuração do servidor incompleta.' });
     return;
   }
 
@@ -188,14 +216,20 @@ module.exports = async function handler(req, res) {
   const auth = req.headers.authorization || '';
   const idToken = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   if (!idToken) {
-    res.status(401).json({ message: 'Autenticação necessária. Envie o Firebase ID Token.' });
+    console.error('[gemini/generate] NO_TOKEN: requisição sem Authorization Bearer.');
+    res.status(401).json({ code: 'NO_TOKEN', message: 'Autenticação necessária. Envie o Firebase ID Token.' });
     return;
   }
-  const user = await verifyIdToken(idToken);
-  if (!user) {
-    res.status(401).json({ message: 'Token inválido ou expirado. Faça login novamente.' });
+  const authResult = await verifyIdToken(idToken);
+  if (!authResult.ok) {
+    if (authResult.code === 'AUTH_PROVIDER_UNAVAILABLE') {
+      res.status(503).json({ code: 'AUTH_PROVIDER_UNAVAILABLE', message: 'Serviço de autenticação indisponível no momento. Tente novamente.' });
+      return;
+    }
+    res.status(401).json({ code: 'INVALID_TOKEN', message: 'Token inválido ou expirado. Faça login novamente.' });
     return;
   }
+  const user = { uid: authResult.uid };
 
   // Corpo: a Vercel normalmente já entrega req.body parseado quando
   // Content-Type é application/json, mas tratamos string por segurança.
