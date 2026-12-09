@@ -5805,14 +5805,19 @@ async function callGeminiViaProxy({ systemPrompt, history, userText, model, temp
   const errBody = await res.json().catch(()=>({}));
   const code = errBody.code || '';
   const msg = errBody.message || 'Erro desconhecido';
+  // Preserva o código do servidor no console (diagnóstico) — o usuário
+  // final vê só a mensagem amigável, sem detalhes internos.
+  console.warn('[proxy] Erro do proxy:', res.status, code || '(sem código)');
   // Ramificação pelo `code` do proxy (diagnóstico da Fase 1): cada causa
   // tem uma mensagem própria — em especial, falha do provedor de auth
   // (503) NÃO manda o usuário fazer login novamente.
   let friendly;
   if(res.status === 401 && code === 'NO_TOKEN') {
     friendly = '⚠️ Não consegui identificar sua sessão. Faça login novamente para usar o Coach IA.';
+  } else if(res.status === 401 && code === 'INVALID_TOKEN') {
+    friendly = '⚠️ O servidor rejeitou o token de autenticação. Tente novamente — se persistir, saia e entre novamente.';
   } else if(res.status === 401) {
-    friendly = '⚠️ Sessão expirada. Faça login novamente para usar o Coach IA.';
+    friendly = '⚠️ Falha de autenticação no Coach. Tente novamente.';
   } else if(res.status === 503 && code === 'AUTH_PROVIDER_UNAVAILABLE') {
     friendly = '⚠️ Serviço de autenticação indisponível no momento. Tente novamente em instantes.';
   } else if(res.status === 429) {
