@@ -18,11 +18,18 @@
 //   o Gemini com a chave de process.env.
 //
 // Auth: header `Authorization: Bearer <Firebase ID Token>` (obrigatório).
-// O token é validado em https://oauth2.googleapis.com/tokeninfo — sem
-// firebase-admin, que não existe no zero-config da Vercel. Validações:
+// O token é validado localmente como JWT RS256 com os certificados públicos
+// do Secure Token (https://www.googleapis.com/robot/v1/metadata/x509/
+// securetoken@system.gserviceaccount.com) — sem firebase-admin, que não
+// existe no zero-config da Vercel. NÃO usar oauth2.googleapis.com/tokeninfo:
+// ele valida tokens OAuth2 do Google e rejeita tokens do Firebase com
+// HTTP 400 mesmo quando válidos (observado com sessões anônimas novas).
+// Validações:
+//   - assinatura RS256 com o certificado do `kid` do header
 //   - aud === FIREBASE_PROJECT_ID (o projeto do app)
 //   - iss === https://securetoken.google.com/<projectId>
 //   - exp no futuro
+//   - sub presente (vira o uid)
 //
 // Request esperado (POST, JSON):
 //   {
@@ -47,6 +54,8 @@
 // Env vars obrigatórias na Vercel:
 //   GEMINI_API_KEY        — chave do Gemini (nunca commitar, nunca expor)
 //   FIREBASE_PROJECT_ID   — default "pacemaker-85909"
+
+const crypto = require('crypto');
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -103,50 +112,112 @@ function usageBump(key) {
 // ── Validação do Firebase ID Token ───────────────────────────────────────
 // Retorna { ok: true, uid } ou { ok: false, code }, para que o handler
 // distinga as causas do erro (diagnóstico do 401 — Fase 1 do Security Sprint):
-//   - 'AUTH_PROVIDER_UNAVAILABLE': não foi possível falar com o serviço de
-//     validação (falha de rede). NÃO é token inválido: o usuário não deve
+//   - 'AUTH_PROVIDER_UNAVAILABLE': não foi possível buscar os certificados
+//     de validação (falha de rede). NÃO é token inválido: o usuário não deve
 //     receber "faça login novamente" por uma falha externa (503).
-//   - 'INVALID_TOKEN': token rejeitado pelo provedor ou com aud/iss/exp/sub
-//     incompatíveis com o projeto (401).
+//   - 'INVALID_TOKEN': assinatura inválida ou aud/iss/exp/sub incompatíveis
+//     com o projeto (401).
+//
+// Como funciona: o Firebase ID Token é um JWT RS256 assinado pelo Google.
+// A assinatura é verificada com os certificados públicos do Secure Token,
+// buscados em https://www.googleapis.com/robot/v1/metadata/x509/
+// securetoken@system.gserviceaccount.com e cacheados conforme o
+// Cache-Control da resposta. É o mesmo fluxo que o Firebase Admin SDK faz
+// internamente (verifyIdToken), sem depender do SDK.
+const SECURETOKEN_CERTS_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let _certsCache = null; // { certs, expiresAt }
+
+async function fetchSecureTokenCerts(forceRefresh) {
+  const now = Date.now();
+  if (!forceRefresh && _certsCache && _certsCache.expiresAt > now) return _certsCache.certs;
+  const r = await fetch(SECURETOKEN_CERTS_URL);
+  if (!r.ok) throw new Error(`certs HTTP ${r.status}`);
+  const certs = await r.json();
+  const cacheControl = r.headers.get('cache-control') || '';
+  const m = /max-age=(\d+)/.exec(cacheControl);
+  const maxAgeMs = m ? Math.min(Math.max(Number(m[1]), 300), 3600) * 1000 : 3600 * 1000;
+  _certsCache = { certs, expiresAt: now + maxAgeMs };
+  return certs;
+}
+
+function b64urlDecode(str) {
+  let s = String(str).replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  return Buffer.from(s, 'base64');
+}
+
 async function verifyIdToken(idToken) {
   const projectId = process.env.FIREBASE_PROJECT_ID || 'pacemaker-85909';
-  let r;
+  const parts = typeof idToken === 'string' ? idToken.split('.') : [];
+  if (parts.length !== 3) {
+    console.error('[gemini/generate] INVALID_TOKEN: token não é um JWT com 3 partes.');
+    return { ok: false, code: 'INVALID_TOKEN' };
+  }
+  let header;
+  let payload;
   try {
-    r = await fetch(
-      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
-    );
+    header = JSON.parse(b64urlDecode(parts[0]).toString('utf8'));
+    payload = JSON.parse(b64urlDecode(parts[1]).toString('utf8'));
   } catch (e) {
-    console.error('[gemini/generate] AUTH_PROVIDER_UNAVAILABLE: falha de rede ao validar ID Token:', e.message);
+    console.error('[gemini/generate] INVALID_TOKEN: token com header/payload inválidos.');
+    return { ok: false, code: 'INVALID_TOKEN' };
+  }
+  if (header.alg !== 'RS256' || !header.kid) {
+    console.error('[gemini/generate] INVALID_TOKEN: alg/kid incompatíveis (esperado RS256).');
+    return { ok: false, code: 'INVALID_TOKEN' };
+  }
+  let certs;
+  try {
+    certs = await fetchSecureTokenCerts(false);
+  } catch (e) {
+    console.error('[gemini/generate] AUTH_PROVIDER_UNAVAILABLE: falha de rede ao buscar certificados:', e.message);
     return { ok: false, code: 'AUTH_PROVIDER_UNAVAILABLE' };
   }
-  if (!r.ok) {
-    console.error('[gemini/generate] INVALID_TOKEN: tokeninfo respondeu HTTP', r.status);
+  let cert = certs[header.kid];
+  if (!cert) {
+    // Rotação de chaves: o kid pode ser novo — busca os certificados de
+    // novo uma única vez antes de rejeitar.
+    try {
+      certs = await fetchSecureTokenCerts(true);
+      cert = certs[header.kid];
+    } catch (e) {
+      console.error('[gemini/generate] AUTH_PROVIDER_UNAVAILABLE: falha de rede ao buscar certificados:', e.message);
+      return { ok: false, code: 'AUTH_PROVIDER_UNAVAILABLE' };
+    }
+  }
+  if (!cert) {
+    console.error('[gemini/generate] INVALID_TOKEN: certificado (kid) não encontrado.');
     return { ok: false, code: 'INVALID_TOKEN' };
   }
-  let info;
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${parts[0]}.${parts[1]}`);
+  let signatureValid = false;
   try {
-    info = await r.json();
+    signatureValid = verifier.verify(cert, b64urlDecode(parts[2]));
   } catch (e) {
-    console.error('[gemini/generate] INVALID_TOKEN: resposta do tokeninfo não é JSON.');
+    signatureValid = false;
+  }
+  if (!signatureValid) {
+    console.error('[gemini/generate] INVALID_TOKEN: assinatura inválida.');
     return { ok: false, code: 'INVALID_TOKEN' };
   }
-  if (!info || info.aud !== projectId) {
+  if (!payload || payload.aud !== projectId) {
     console.error('[gemini/generate] INVALID_TOKEN: aud incompatível com o projeto.');
     return { ok: false, code: 'INVALID_TOKEN' };
   }
-  if (info.iss !== `https://securetoken.google.com/${projectId}`) {
+  if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
     console.error('[gemini/generate] INVALID_TOKEN: iss incompatível com o projeto.');
     return { ok: false, code: 'INVALID_TOKEN' };
   }
-  if (!info.exp || Number(info.exp) * 1000 <= Date.now()) {
+  if (!payload.exp || Number(payload.exp) * 1000 <= Date.now()) {
     console.error('[gemini/generate] INVALID_TOKEN: token expirado.');
     return { ok: false, code: 'INVALID_TOKEN' };
   }
-  if (!info.sub) {
+  if (!payload.sub) {
     console.error('[gemini/generate] INVALID_TOKEN: token sem sub.');
     return { ok: false, code: 'INVALID_TOKEN' };
   }
-  return { ok: true, uid: info.sub };
+  return { ok: true, uid: payload.sub };
 }
 
 // ── Validação do corpo ───────────────────────────────────────────────────
