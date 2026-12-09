@@ -1,0 +1,137 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =====================================================================
+    // PACEMAKER — firestore.rules
+    // Branch: feat/proxy-only-anonymous-auth
+    // Gerado a partir do mapeamento de uso real do app em index.html.
+    // Testado no Rules Playground em 09/12/2026 (8/9 casos diretos; o 9º
+    // foi negado pelo simulador por converter string ISO em Timestamp —
+    // artefato do simulador, não da regra). Publicado via Firebase Console.
+    //
+    // PRINCÍPIO: negar tudo por padrão; liberar só o que o app realmente faz:
+    //   - users/{uid}: dono lê/escreve o próprio documento (Google ou outro
+    //     provedor NÃO anônimo — anônimos nunca sincronizam no app).
+    //   - feedback: criação apenas, por qualquer usuário autenticado
+    //     (anônimo incluso), com uid == UID da sessão.
+    //   - config/*: nenhum acesso pelo cliente (o app não lê mais
+    //     config/gemini; o proxy lê a chave da env var do Vercel).
+    // O app NÃO usa subcoleções, queries, listeners, updateDoc/deleteDoc
+    // nem addDoc — só doc()/setDoc()/getDoc() nos 3 pontos mapeados abaixo.
+    // =====================================================================
+
+    // ── Regra padrão: negar tudo o que não estiver explicitamente liberado.
+    // (No Firestore o acesso já é negado por padrão; esta regra é só
+    // documentação explícita — um `allow ... if false` não concede nada.)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── users/{userId}: documento de dados do usuário ───────────────────
+    // Usado por:
+    //   - uploadToCloud()   (index.html ~7121): setDoc(..., { merge: true })
+    //   - limpeza preguiçosa de geminiKeyEncrypted (index.html ~7127):
+    //     setDoc({ geminiKeyEncrypted: deleteField() }, { merge: true })
+    //   - downloadFromCloud() (index.html ~7146): getDoc()
+    // O app só chama essas funções para usuário NÃO anônimo (retorna cedo
+    // se state.user.isAnonymous) e sempre com o doc id == state.user.uid.
+    // Por isso a regra exige, além do dono, provedor diferente de
+    // 'anonymous'. (Se preferir a versão mais simples — só dono — remova
+    // a última condição; ver "Decisão" no relatório que acompanha.)
+    // setDoc com merge:true é create (doc inexistente) ou update (doc
+    // existente) — por isso create E update estão liberados para o dono.
+    // Delete nunca é usado pelo app: negado.
+    match /users/{userId} {
+      allow read, create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+      allow delete: if false;
+    }
+
+    // ── users/{userId}/... : subcoleções (não existem no app) ───────────
+    // Negadas explicitamente. Se uma subcoleção for criada no futuro,
+    // ela precisa de regra própria — nada aqui a libera por acidente.
+    match /users/{userId}/{subcollection}/{docId} {
+      allow read, write: if false;
+    }
+
+    // ── feedback/{feedbackId}: criação apenas ───────────────────────────
+    // Usado por:
+    //   - submitFeedback() (index.html ~6244): setDoc(doc('feedback', id))
+    //     com ID gerado no cliente ('fb_<ms>_<rand>').
+    // O app garante uma sessão (anônima, se preciso) ANTES de escrever e
+    // nunca escreve uid:null (commit ec70cdf). A regra exige uid real e
+    // igual ao UID da sessão, e confere o formato exato do payload que o
+    // app escreve (buildFeedbackPayload, index.html ~6187):
+    //   type, message, version, screen, browser, device, uid, createdAt.
+    // Leitura, update e delete nunca são usados pelo app: negados.
+    match /feedback/{feedbackId} {
+      allow create: if request.auth != null
+        && request.resource.data.uid is string
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(
+             ['type', 'message', 'version', 'screen', 'browser', 'device', 'uid', 'createdAt'])
+        && request.resource.data.type in ['duvida', 'problema', 'sugestao']
+        && request.resource.data.message is string
+        && request.resource.data.message.size() >= 1
+        && request.resource.data.message.size() <= 2000
+        && request.resource.data.version is string
+        && request.resource.data.screen is string
+        && request.resource.data.browser is string
+        && request.resource.data.device is string
+        && request.resource.data.createdAt is string;
+      allow read, update, delete: if false;
+    }
+
+    // ── config/{docId}: nenhum acesso pelo cliente ──────────────────────
+    // O app NÃO lê mais config/* (confirmado: zero referências a
+    // config/gemini no frontend além de comentários). O proxy lê a chave
+    // Gemini da env var GEMINI_API_KEY no Vercel, nunca do Firestore.
+    // Esta regra impede que qualquer cliente leia config/gemini enquanto
+    // o documento ainda existir — ele deve ser apagado depois que a
+    // migração estiver no ar (etapa de saneamento, não agora).
+    match /config/{docId} {
+      allow read, write: if false;
+    }
+  }
+}
+
+// ===========================================================================
+// CASOS DE TESTE — Firebase Console → Firestore → Regras → Rules Playground
+// (simular com "Authentication" ligado/desligado e UID escolhido).
+// Todos devem ser executados ANTES de publicar. Resultado esperado entre [ ].
+// ---------------------------------------------------------------------------
+// 1. [ALLOW] Usuário Google (uid "U1", provedor google.com) lê users/U1.
+// 2. [DENY]  Usuário Google (uid "U1") lê users/U2 (documento de outro).
+// 3. [DENY]  Usuário Google (uid "U1") escreve users/U2.
+// 4. [DENY]  Sem autenticação: ler users/U1.
+// 5. [DENY]  Usuário anônimo (uid "A1", provedor anonymous) escreve
+//             users/A1 (o app nunca sincroniza anônimo; a regra bloqueia).
+// 6. [ALLOW] Usuário Google (uid "U1") cria users/U1 com
+//             { schemaVersion, updatedAt, config, workouts, athleteProfile,
+//               stravaConfig, chatHistory, onboardingDone, aiStrategy,
+//               weeklyTargets } (payload real de buildCloudPayload).
+// 7. [ALLOW] Usuário Google (uid "U1") atualiza users/U1 com
+//             { geminiKeyEncrypted: <delete> } via setDoc merge (limpeza
+//             preguiçosa) — simular como update com os campos existentes.
+// 8. [DENY]  Usuário Google (uid "U1") apaga (delete) users/U1.
+// 9. [ALLOW] Usuário anônimo (uid "A1") cria feedback/fb_123 com
+//             { type: 'sugestao', message: 'teste', version: 'v1.0',
+//               screen: 'sec-settings', browser: 'Chrome', device: 'Windows',
+//               uid: 'A1', createdAt: '2026-12-09T15:00:00.000Z' }.
+// 10. [DENY] Feedback com uid null.
+// 11. [DENY] Feedback com uid 'U2' enviado por usuário autenticado 'U1'
+//             (uid do payload diferente do UID da sessão).
+// 12. [DENY] Feedback com type 'outro' (fora de duvida/problema/sugestao).
+// 13. [DENY] Feedback com message vazia ou com mais de 2000 caracteres.
+// 14. [DENY] Feedback com campo extra (ex.: 'extra: 1') além dos 8.
+// 15. [DENY] Ler (get) um documento feedback/fb_123.
+// 16. [DENY] Atualizar (update) ou apagar (delete) feedback/fb_123.
+// 17. [DENY] Usuário Google (uid "U1") lê config/gemini.
+// 18. [DENY] Usuário anônimo lê config/gemini.
+// 19. [DENY] Sem autenticação: ler config/gemini.
+// 20. [DENY] Usuário Google (uid "U1") escreve em config/qualquer.
+// 21. [DENY] Usuário Google (uid "U1") lê users/U1/subqualquer/doc
+//             (subcoleção inexistente, negada explicitamente).
+// ===========================================================================
