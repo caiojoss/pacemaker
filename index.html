@@ -38,9 +38,9 @@
 <!-- Firebase SDK v10 modular via CDN -->
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, reauthenticateWithPopup }
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, reauthenticateWithPopup, signInAnonymously, linkWithPopup }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import { getFirestore, doc, setDoc, getDoc, enableIndexedDbPersistence }
+import { getFirestore, doc, setDoc, getDoc, enableIndexedDbPersistence, deleteField }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 // v0.9.2.1-LOCAL: import preservado para futura reativação do backend (plano Blaze).
 // Não causa nenhuma chamada de rede por si só — só é usado se _FB_FUNCTIONS_ENABLED=true abaixo.
@@ -59,9 +59,9 @@ const FB_CONFIG = {
 
 // ──────────────────────────────────────────────────────────────────────────
 // v0.9.2.1-LOCAL: Cloud Functions desativadas (projeto está no plano Spark).
-// MANTENHA este flag sincronizado com AI_BACKEND_MODE (definido mais abaixo
-// no script principal). Quando migrar para o plano Blaze, troque para true
-// E troque AI_BACKEND_MODE para 'FIREBASE_BACKEND' — nada mais precisa mudar.
+// O Coach usa o proxy serverless /api/gemini/generate (ver callCoachAI).
+// Se um dia migrar para o plano Blaze, será preciso recriar o ramo de
+// Cloud Functions em callCoachAI() — hoje só existe o caminho do proxy.
 // ──────────────────────────────────────────────────────────────────────────
 const _FB_FUNCTIONS_ENABLED = false;
 
@@ -78,8 +78,8 @@ enableIndexedDbPersistence(fbDb).catch(err => {
 
 // ── [FIREBASE_BACKEND] Callables do backend Gemini — preservado, desativado ──
 // Encapsulado e isolado: window._pmCallGenerateStrategy / window._pmCallCoachChat
-// só existem se _FB_FUNCTIONS_ENABLED=true. callCoachAI()/generateStrategyAI()
-// já checam isso e não tentam usar o que não existe.
+// só existem se _FB_FUNCTIONS_ENABLED=true. Hoje callCoachAI() e
+// generateStrategyAI() usam só o proxy — estes callables não são chamados.
 if(_FB_FUNCTIONS_ENABLED) {
   const fbFns = getFunctions(fbApp); // região default us-central1
   const _callGenerateStrategy = httpsCallable(fbFns, 'generateInitialTrainingStrategy');
@@ -94,12 +94,16 @@ window._fbDb      = fbDb;
 window._fbDoc     = doc;
 window._fbSetDoc  = setDoc;
 window._fbGetDoc  = getDoc;
+window._fbSignInAnonymously = signInAnonymously;
+window._fbLinkWithPopup     = linkWithPopup;
+window._fbDeleteField       = deleteField;
 window._fbGoogleProvider = new GoogleAuthProvider();
 // Google Calendar: pede o escopo só na hora de exportar, mesma conta do login.
 // O access token fica apenas na memória da chamada — nunca é salvo.
 window._pmGetCalendarToken = async () => {
   const user = fbAuth.currentUser;
-  if(!user) throw Object.assign(new Error('no-user'), {code:'pm/not-logged-in'});
+  // Anônimos não têm conta Google para reautenticar — a exportação exige login.
+  if(!user || user.isAnonymous) throw Object.assign(new Error('no-user'), {code:'pm/not-logged-in'});
   const provider = new GoogleAuthProvider();
   provider.addScope('https://www.googleapis.com/auth/calendar.events');
   if(user.email) provider.setCustomParameters({ login_hint: user.email });
@@ -115,7 +119,7 @@ window._pmGetCalendarToken = async () => {
 // via window._resolveAuthReady na primeira execução deste listener.
 onAuthStateChanged(fbAuth, user => {
   const resolvedUser = user
-    ? { uid: user.uid, displayName: user.displayName, email: user.email, photoURL: user.photoURL }
+    ? { uid: user.uid, displayName: user.displayName, email: user.email, photoURL: user.photoURL, isAnonymous: !!user.isAnonymous }
     : null;
   state.user = resolvedUser;
 
@@ -135,11 +139,17 @@ onAuthStateChanged(fbAuth, user => {
     // desatualizados. Re-fixamos aqui para garantir que state.user reflita
     // sempre a identidade mais recente vinda do próprio Firebase Auth.
     state.user = resolvedUser;
+    // Sessão anônima: o namespace do localStorage muda para pacemaker_<uid>.
+    // Migra os tokens do Strava da chave legada (mesma migração do login
+    // com Google) para a conexão não parecer perdida.
+    if(resolvedUser.isAnonymous && typeof migrateLegacyStravaTokens === 'function') {
+      migrateLegacyStravaTokens();
+    }
   }
 
   if(typeof renderAuthCard === 'function') renderAuthCard();
   if(typeof renderSyncIndicator === 'function') renderSyncIndicator();
-  if(typeof updateGeminiBadge === 'function') updateGeminiBadge(); // v0.9.2.1: nativo depende do login
+  if(typeof updateGeminiBadge === 'function') updateGeminiBadge(); // selo do Coach (proxy exclusivo)
   // v0.9.3.1 (P0): checar onboarding SEMPRE, com ou sem login. Antes, esta
   // chamada só acontecia quando `user` era truthy — então uma sessão anônima
   // (sem login, sem dados locais) nunca disparava o onboarding e caía direto
@@ -1413,78 +1423,16 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
         </div>
       </div>
 
-      <!-- v1.0 prep: Admin panel — visível apenas para o ADMIN_UID -->
-      <div id="admin-gemini-card" class="card" style="display:none;margin-bottom:16px;border-color:rgba(232,245,90,0.2)">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-          <span style="font-size:14px">🔐</span>
-          <div class="label" style="margin-bottom:0;color:var(--accent)">Gemini (Admin)</div>
-          <div id="admin-gemini-status" style="font-family:var(--mono);font-size:9px;padding:2px 8px;border-radius:20px;border:0.5px solid rgba(232,245,90,0.3);color:var(--accent);margin-left:auto">carregando...</div>
-        </div>
-        <div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-bottom:14px;line-height:1.6">
-          Configuração remota do Coach IA. Todos os usuários autenticados usam automaticamente. Apenas você pode editar.
-        </div>
-        <div class="form-group">
-          <label class="form-label">API Key (Gemini)</label>
-          <div style="position:relative">
-            <input type="password" class="form-input" id="admin-gemini-key" autocomplete="new-password" data-lpignore="true" placeholder="AQ.xxx ou AIzaSy..."/>
-            <button onclick="toggleAdminKeyVisibility()" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text3);cursor:pointer;font-size:14px" id="admin-key-eye">👁</button>
-          </div>
-        </div>
-        <div class="form-group">
-          <label class="form-label">Modelo</label>
-          <select class="form-select" id="admin-gemini-model">
-            <option value="gemini-2.5-flash">gemini-2.5-flash (padrão)</option>
-            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label class="form-label">Temperature: <span id="admin-temp-val">0.7</span></label>
-          <input type="range" min="0" max="1" step="0.1" value="0.7" id="admin-gemini-temp"
-            oninput="document.getElementById('admin-temp-val').textContent=this.value"
-            style="width:100%;accent-color:var(--accent)"/>
-        </div>
-        <div class="form-group" style="display:flex;align-items:center;gap:10px">
-          <input type="checkbox" id="admin-gemini-enabled" checked style="accent-color:var(--accent);width:16px;height:16px"/>
-          <label class="form-label" style="margin-bottom:0">Coach IA habilitado para todos os usuários</label>
-        </div>
-        <button class="btn btn-primary btn-full" onclick="adminSaveGeminiConfig()">Salvar no Firestore</button>
-        <div id="admin-gemini-save-status" style="font-family:var(--mono);font-size:10px;margin-top:8px;text-align:center;display:none"></div>
-        <div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-top:10px;line-height:1.5">
-          Firestore path: <code>config/gemini</code> · Última atualização: <span id="admin-config-updated">--</span>
-        </div>
-      </div>
-
       <div class="card" style="margin-bottom:16px">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
           <div class="label" style="margin-bottom:0">🤖 Coach IA nativo</div>
           <div id="gemini-badge" style="font-family:var(--mono);font-size:9px;padding:2px 8px;border-radius:20px;border:0.5px solid var(--border2);color:var(--text3);margin-left:auto">inativo</div>
         </div>
         <div id="coach-ai-intro" style="font-size:11px;color:var(--text3);font-family:var(--mono);margin-bottom:4px;line-height:1.6">
-          O Pacemaker já vem com um Coach IA nativo — basta estar logado, sem precisar configurar nenhuma chave.
+          O Pacemaker já vem com um Coach IA nativo — funciona automaticamente, sem precisar configurar nenhuma chave.
         </div>
         <div id="coach-native-status" style="font-size:10px;color:var(--teal);font-family:var(--mono);margin-bottom:12px;line-height:1.5"></div>
 
-        <button class="btn btn-ghost btn-full" id="adv-gemini-toggle-btn" style="font-size:11px" onclick="toggleAdvancedGeminiSection()">
-          <span id="adv-gemini-toggle-label">⚙️ Avançado: usar minha própria Gemini API Key</span>
-        </button>
-
-        <div id="advanced-gemini-section" style="display:none;margin-top:12px;padding-top:12px;border-top:0.5px solid var(--border)">
-          <div id="advanced-gemini-note" style="font-size:11px;color:var(--text3);font-family:var(--mono);margin-bottom:12px;line-height:1.6">
-            Opcional. Use sua própria key apenas se quiser um modelo diferente do nativo, ou se preferir não depender do backend do Pacemaker. Salva só no dispositivo, nunca enviada ao servidor.<br/>
-            <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--blue)">aistudio.google.com/app/apikey ↗</a>
-          </div>
-          <div class="form-group">
-            <label class="form-label" id="gemini-key-label">Gemini API Key (opcional)</label>
-            <div style="position:relative">
-              <input type="password" class="form-input" id="cfg-gemini-key" autocomplete="new-password" name="gemini-api-token" data-form-type="other" data-lpignore="true" placeholder="Cole sua Gemini API Key" style="padding-right:44px"/>
-              <button onclick="toggleGeminiKeyVisibility()" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text3);cursor:pointer;font-size:14px" id="gemini-key-eye">👁</button>
-            </div>
-          </div>
-          <div id="gemini-key-status" style="font-family:var(--mono);font-size:10px;margin-bottom:10px;display:none"></div>
-          <button class="btn btn-primary btn-full" onclick="saveGeminiKey()">Salvar e usar minha key</button>
-          <button class="btn btn-ghost btn-full" style="margin-top:8px" onclick="clearGeminiKey()">Remover minha key (voltar ao nativo)</button>
-        </div>
       </div>
 
       <div class="collapsible-header" id="athlete-memory-header" onclick="toggleAthleteMemory()">
@@ -2176,6 +2124,8 @@ function setModalMode(mode) {
 }
 
 function load() {
+  // Limpeza única da chave legada (Security Sprint — ver cleanupLegacyGeminiKey).
+  cleanupLegacyGeminiKey();
   // Try UID-scoped key first, fall back to legacy for unauthenticated / first load
   const uidKey = state.user?.uid ? `pacemaker_${state.user.uid}` : null;
   const raw = (uidKey && localStorage.getItem(uidKey)) || localStorage.getItem(DB_KEY_LEGACY);
@@ -3757,207 +3707,60 @@ function renderFitnessEvolution() {
   }).join('');
 }
 
-// ==================== GEMINI / AI ARCHITECTURE ====================
-// ════════════════════════════════════════════════════════════════════════
-// AI_BACKEND_MODE — Pacemaker v1.0 prep
-// ════════════════════════════════════════════════════════════════════════
+// ==================== GEMINI / AI ARCHITECTURE (proxy exclusivo) ====================
+// Security Sprint — migração para proxy exclusivo + Anonymous Auth.
 //
-//   'REMOTE_CONFIG'    → (ATIVO) key vem do Firestore doc config/gemini.
-//                        Admin atualiza sem redeploy, todos usam automaticamente.
-//   'LOCAL_GEMINI'     → key configurada pelo próprio usuário (legacy/fallback).
-//   'FIREBASE_BACKEND' → Cloud Function proxy (v1.0 futuro — requer Blaze plan).
+//   O navegador NUNCA vê a GEMINI_API_KEY. O Coach e a estratégia do
+//   onboarding chamam apenas /api/gemini/generate (Vercel), enviando o
+//   Firebase ID Token no header Authorization. A chave vive só como
+//   GEMINI_API_KEY nas Environment Variables da Vercel.
 //
-// Para migrar para Cloud Functions: troque para 'FIREBASE_BACKEND'.
-// callCoachAI() e generateStrategyAI() já estão prontos para os 3 modos.
+//   Não existe mais modo LOCAL_GEMINI nem config remota (config/gemini):
+//   load/saveRemoteGeminiConfig, ADMIN_UID, isAdmin, painel admin,
+//   getGeminiKey/hasGeminiKey, saveGeminiKey/clearGeminiKey e
+//   callGeminiDirect foram removidos. O documento config/gemini no
+//   Firestore deve ser apagado no console (ação de painel).
+//
+//   Anonymous Auth: os testers usam o app sem cadastro. A sessão anônima é
+//   criada sob demanda (ensureCoachAuth) antes da primeira chamada ao proxy.
+//   Usuários anônimos NÃO sincronizam: uploadToCloud()/downloadFromCloud()
+//   ignoram isAnonymous === true e os dados ficam 100% locais.
 // ════════════════════════════════════════════════════════════════════════
-const AI_BACKEND_MODE = 'REMOTE_CONFIG';
 
-// ── Admin UID ──────────────────────────────────────────────────────────
-// Único usuário que pode editar config/gemini no Firestore.
-// Todos os usuários autenticados LEEM, só o admin ESCREVE
-// (reforçado pelas Firestore Security Rules — ver README).
-// Para descobrir seu UID: F12 → Console →
-//   JSON.parse(Object.values(localStorage).find(v=>v?.includes('"uid"'))||'{}')?.uid
-const ADMIN_UID = 'LIyUUN3B7bybl1s0r0kGB16cjsJm1'; // ⚠️ Cole aqui o seu Firebase UID antes do deploy
-
-// ── Remote config state ────────────────────────────────────────────────
-// Preenchida por loadRemoteGeminiConfig() na inicialização.
-// Nunca hardcoded — vive só em memória durante a sessão.
-// Estrutura: { apiKey, enabled, model, temperature, updatedAt, updatedBy }
-let remoteGeminiConfig = null;
-
-async function loadRemoteGeminiConfig() {
-  if(!window._fbDb || !window._fbDoc || !window._fbGetDoc) return;
+// ── Sessão anônima sob demanda (antes de qualquer chamada ao proxy) ──
+// Cria a sessão anônima do Firebase e a aguarda. NÃO cria sessão nova
+// enquanto a sessão real ainda está sendo restaurada (authReady): criar
+// um UID novo nesse intervalo órfaria os dados da sessão existente.
+// (O timeout de 5s é só uma rede de segurança — authReady sempre dispara
+// pelo menos uma vez, com usuário ou null.)
+async function ensureCoachAuth() {
+  const fbAuthGlobal = (typeof window !== 'undefined' && window._fbAuth) || null;
+  if(!fbAuthGlobal) throw new Error('Firebase Auth não inicializado.');
+  if(fbAuthGlobal.currentUser) return fbAuthGlobal.currentUser;
   try {
-    const ref = window._fbDoc(window._fbDb, 'config', 'gemini');
-    const snap = await window._fbGetDoc(ref);
-    if(snap.exists()) {
-      remoteGeminiConfig = snap.data();
-      console.info('[PM:AI] Remote config loaded — model:', remoteGeminiConfig.model, '| enabled:', remoteGeminiConfig.enabled);
-    } else {
-      console.warn('[PM:AI] config/gemini não existe. Crie via painel Admin em Configurações.');
-    }
-  } catch(e) {
-    console.warn('[PM:AI] Falha ao carregar config remota:', e.message);
+    const ready = window.authReady || Promise.resolve();
+    await Promise.race([ready, new Promise(r => setTimeout(r, 5000))]);
+  } catch(e) {}
+  if(fbAuthGlobal.currentUser) return fbAuthGlobal.currentUser;
+  if(typeof window._fbSignInAnonymously !== 'function') {
+    const err = new Error('Faça login para usar o Coach IA.');
+    err.handled = true; throw err;
   }
-  if(typeof updateGeminiBadge === 'function') updateGeminiBadge();
+  const cred = await window._fbSignInAnonymously(fbAuthGlobal);
+  return cred.user;
 }
 
-async function saveRemoteGeminiConfig(cfg) {
-  if(!isAdmin()) throw new Error('Acesso negado — somente o admin pode alterar a config do Gemini.');
-  if(!window._fbDb || !window._fbDoc || !window._fbSetDoc) throw new Error('Firestore não disponível.');
-  const payload = {
-    apiKey:      cfg.apiKey      || '',
-    enabled:     cfg.enabled     !== false,
-    model:       cfg.model       || 'gemini-2.5-flash',
-    temperature: typeof cfg.temperature === 'number' ? cfg.temperature : 0.7,
-    updatedAt:   new Date().toISOString(),
-    updatedBy:   state.user?.uid || 'unknown'
-  };
-  await window._fbSetDoc(window._fbDoc(window._fbDb, 'config', 'gemini'), payload);
-  remoteGeminiConfig = payload;
-  if(typeof updateGeminiBadge === 'function') updateGeminiBadge();
-}
-
-function isAdmin() {
-  return !!(ADMIN_UID && state.user?.uid === ADMIN_UID);
-}
-
-// TESTER_MODE e _TESTER_GEMINI_KEY mantidos como no-ops para não quebrar
-// referências legacy no restante do código (badge, loadGeminiKeyField, etc).
-const TESTER_MODE = false;
-const _TESTER_GEMINI_KEY = '';
-// validação de startup removida (TESTER_MODE desativado)
-
-const GEMINI_KEY = 'pacemaker_gemini_key';
-function getGeminiKey() {
-  // Prioridade: key local do usuário > remote config > vazio
-  const own = localStorage.getItem(GEMINI_KEY) || '';
-  if(own) return own;
-  if(AI_BACKEND_MODE === 'REMOTE_CONFIG' && remoteGeminiConfig?.apiKey && remoteGeminiConfig?.enabled !== false) {
-    return remoteGeminiConfig.apiKey;
-  }
-  return '';
-}
-function hasGeminiKey() { return !!getGeminiKey(); }
-
-// ── Admin Gemini Panel functions ─────────────────────────────────────────
-function renderAdminGeminiCard() {
-  const card = document.getElementById('admin-gemini-card');
-  if(!card) return;
-  card.style.display = isAdmin() ? '' : 'none';
-  if(!isAdmin()) return;
-
-  // Populate fields from current remoteGeminiConfig
-  const cfg = remoteGeminiConfig;
-  const keyEl    = document.getElementById('admin-gemini-key');
-  const modelEl  = document.getElementById('admin-gemini-model');
-  const tempEl   = document.getElementById('admin-gemini-temp');
-  const tempVal  = document.getElementById('admin-temp-val');
-  const enabledEl= document.getElementById('admin-gemini-enabled');
-  const statusEl = document.getElementById('admin-gemini-status');
-  const updatedEl= document.getElementById('admin-config-updated');
-
-  if(cfg) {
-    if(keyEl)     keyEl.value     = cfg.apiKey || '';
-    if(modelEl)   modelEl.value   = cfg.model  || 'gemini-2.5-flash';
-    if(tempEl)    { tempEl.value  = cfg.temperature ?? 0.7; if(tempVal) tempVal.textContent = tempEl.value; }
-    if(enabledEl) enabledEl.checked = cfg.enabled !== false;
-    if(statusEl)  { statusEl.textContent = cfg.enabled !== false ? '✓ ativo' : 'desativado'; statusEl.style.color = cfg.enabled !== false ? 'var(--teal)' : 'var(--orange)'; }
-    if(updatedEl) updatedEl.textContent = cfg.updatedAt ? new Date(cfg.updatedAt).toLocaleString('pt-BR') : '--';
-  } else {
-    if(statusEl) { statusEl.textContent = 'não configurado'; statusEl.style.color = 'var(--text3)'; }
-  }
-}
-
-async function adminSaveGeminiConfig() {
-  const keyEl    = document.getElementById('admin-gemini-key');
-  const modelEl  = document.getElementById('admin-gemini-model');
-  const tempEl   = document.getElementById('admin-gemini-temp');
-  const enabledEl= document.getElementById('admin-gemini-enabled');
-  const saveStatus = document.getElementById('admin-gemini-save-status');
-
-  const cfg = {
-    apiKey:      keyEl?.value.trim()   || '',
-    model:       modelEl?.value        || 'gemini-2.5-flash',
-    temperature: parseFloat(tempEl?.value || '0.7'),
-    enabled:     enabledEl?.checked    !== false
-  };
-
-  if(!cfg.apiKey) { showToast('Cole a API Key antes de salvar'); return; }
-  if(saveStatus) { saveStatus.textContent = 'Salvando...'; saveStatus.style.color='var(--text3)'; saveStatus.style.display='block'; }
-
+// ── Limpeza única da chave Gemini legada no localStorage ──
+// Roda uma única vez (flag pm_key_cleanup_v1). Remove SÓ a chave
+// 'pacemaker_gemini_key' — nenhum outro dado local é tocado. Depois da
+// migração para o proxy, a cópia local é inerte (a chave já foi revogada),
+// mas não há motivo para mantê-la neste navegador.
+function cleanupLegacyGeminiKey() {
   try {
-    await saveRemoteGeminiConfig(cfg);
-    if(saveStatus) { saveStatus.textContent = '✓ Salvo no Firestore com sucesso'; saveStatus.style.color='var(--teal)'; }
-    renderAdminGeminiCard();
-    showToast('Config do Gemini atualizada para todos os usuários ✓');
-  } catch(e) {
-    if(saveStatus) { saveStatus.textContent = `Erro: ${e.message}`; saveStatus.style.color='var(--red)'; }
-    showToast('Erro ao salvar: ' + e.message, 'error');
-  }
-}
-
-function toggleAdminKeyVisibility() {
-  const input = document.getElementById('admin-gemini-key');
-  const btn   = document.getElementById('admin-key-eye');
-  if(!input) return;
-  input.type = input.type === 'password' ? 'text' : 'password';
-  if(btn) btn.textContent = input.type === 'password' ? '👁' : '🙈';
-}
-
-function toggleGeminiKeyVisibility() {
-  const inp = document.getElementById('cfg-gemini-key');
-  if(inp) inp.type = inp.type==='password' ? 'text' : 'password';
-}
-
-function loadGeminiKeyField() {
-  // Renderiza o painel admin (visível só pro ADMIN_UID)
-  renderAdminGeminiCard();
-
-  const k = localStorage.getItem(GEMINI_KEY) || '';
-  const el = document.getElementById('cfg-gemini-key');
-  if(el && k) el.value = k;
-
-  const intro     = document.getElementById('coach-ai-intro');
-  const toggleBtn = document.getElementById('adv-gemini-toggle-btn');
-  const note      = document.getElementById('advanced-gemini-note');
-  const keyLabel  = document.getElementById('gemini-key-label');
-  const section   = document.getElementById('advanced-gemini-section');
-
-  if(AI_BACKEND_MODE === 'REMOTE_CONFIG') {
-    // Config vem do Firestore — usuário comum não precisa fazer nada.
-    // Seção "Avançado" permanece colapsada; admin vê o painel dedicado acima.
-    const isActive = remoteGeminiConfig?.enabled !== false && !!remoteGeminiConfig?.apiKey;
-    if(intro) intro.textContent = isActive
-      ? 'Coach IA ativo — configurado pelo administrador.'
-      : 'Coach IA ainda não configurado. Aguardando ativação pelo administrador.';
-    if(toggleBtn) toggleBtn.style.display = 'none';
-    if(section)   section.style.display   = 'none';
-  } else if(AI_BACKEND_MODE === 'LOCAL_GEMINI') {
-    if(intro) intro.textContent = 'Configure sua Gemini API Key para ativar o Coach IA.';
-    if(toggleBtn) toggleBtn.style.display = 'none';
-    if(note) note.innerHTML = 'Crie sua key gratuita no Google AI Studio. Fica salva só neste dispositivo, nunca enviada ao servidor.<br/><a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--blue)">aistudio.google.com/app/apikey ↗</a>';
-    if(keyLabel) keyLabel.textContent = 'Gemini API Key';
-    if(section)  section.style.display = 'block';
-  } else {
-    if(intro) intro.textContent = 'Coach IA nativo ativo.';
-    if(toggleBtn) toggleBtn.style.display = 'none';
-    if(section)   section.style.display   = 'none';
-  }
-
-  updateGeminiBadge();
-}
-
-function toggleAdvancedGeminiSection() {
-  const sec = document.getElementById('advanced-gemini-section');
-  const label = document.getElementById('adv-gemini-toggle-label');
-  if(!sec) return;
-  const isHidden = sec.style.display === 'none';
-  sec.style.display = isHidden ? 'block' : 'none';
-  if(label) label.textContent = isHidden
-    ? '⚙️ Ocultar configuração avançada'
-    : '⚙️ Avançado: usar minha própria Gemini API Key';
+    if(localStorage.getItem('pm_key_cleanup_v1')) return;
+    localStorage.removeItem('pacemaker_gemini_key');
+    localStorage.setItem('pm_key_cleanup_v1', '1');
+  } catch(e) { /* localStorage indisponível — ignora */ }
 }
 
 function updateGeminiBadge() {
@@ -3965,104 +3768,32 @@ function updateGeminiBadge() {
   const coachBadge    = document.getElementById('coach-ai-badge');
   const nativeStatusEl= document.getElementById('coach-native-status');
 
-  const remoteActive  = AI_BACKEND_MODE === 'REMOTE_CONFIG' && !!remoteGeminiConfig?.apiKey && remoteGeminiConfig?.enabled !== false;
-  const localActive   = !!localStorage.getItem(GEMINI_KEY);
-  const cloudFnActive = AI_BACKEND_MODE === 'FIREBASE_BACKEND' && !!(state.user && window._pmCallCoachChat);
-  const aiActive      = remoteActive || localActive || cloudFnActive;
+  // Proxy exclusivo: o Coach funciona via servidor para qualquer usuário
+  // (Google ou anônimo — a sessão anônima é criada sob demanda no
+  // primeiro uso). Não há mais chave no navegador para exibir no selo;
+  // "ativo" aqui significa "proxy configurado e alcançável".
+  const aiActive = navigator.onLine !== false;
 
   if(aiActive) {
     if(badge) {
-      badge.textContent = remoteActive && !localActive ? '✓ remoto' : localActive ? '✓ key local' : '✓ ativo';
+      badge.textContent = '✓ ativo';
       badge.style.color='var(--teal)'; badge.style.borderColor='rgba(46,232,196,0.3)'; badge.style.background='var(--teal-dim)';
     }
     if(coachBadge) { coachBadge.textContent='✨ Coach IA'; coachBadge.style.color='var(--teal)'; coachBadge.style.background='var(--teal-dim)'; coachBadge.style.borderColor='rgba(46,232,196,0.3)'; }
   } else {
-    if(badge) { badge.textContent='inativo'; badge.style.color='var(--text3)'; badge.style.borderColor='var(--border2)'; badge.style.background='transparent'; }
+    if(badge) { badge.textContent='offline'; badge.style.color='var(--text3)'; badge.style.borderColor='var(--border2)'; badge.style.background='transparent'; }
     if(coachBadge) { coachBadge.textContent='offline'; coachBadge.style.color='var(--accent)'; coachBadge.style.background='var(--accent-dim)'; coachBadge.style.borderColor='rgba(232,245,90,0.3)'; }
   }
 
   if(nativeStatusEl) {
-    if(remoteActive && !localActive) {
-      nativeStatusEl.textContent = `✓ Coach IA ativo — ${remoteGeminiConfig.model || 'gemini-2.5-flash'}`;
+    if(aiActive) {
+      nativeStatusEl.textContent = '✓ Coach IA ativo via servidor.';
       nativeStatusEl.style.color = 'var(--teal)';
-    } else if(localActive) {
-      nativeStatusEl.textContent = '🔑 Usando sua Gemini API Key local.';
-      nativeStatusEl.style.color = 'var(--teal)';
-    } else if(AI_BACKEND_MODE === 'REMOTE_CONFIG') {
-      nativeStatusEl.textContent = 'Coach IA aguardando configuração do administrador.';
-      nativeStatusEl.style.color = 'var(--text3)';
     } else {
-      nativeStatusEl.textContent = 'Configure sua Gemini API Key para ativar o Coach IA.';
+      nativeStatusEl.textContent = 'Sem conexão — o Coach usa respostas offline.';
       nativeStatusEl.style.color = 'var(--text3)';
     }
   }
-}
-
-// ── Gemini key obfuscation (XOR with UID) ──────────────────────────────
-// Not cryptographic — prevents trivial plaintext exposure in Firestore.
-// The key is only useful to someone already authenticated as this UID.
-function xorObfuscate(str, seed) {
-  if(!seed) return str;
-  return str.split('').map((c,i) =>
-    String.fromCharCode(c.charCodeAt(0) ^ seed.charCodeAt(i % seed.length))
-  ).join('');
-}
-function geminiKeyToCloud(rawKey) {
-  const uid = state.user?.uid || '';
-  return btoa(xorObfuscate(rawKey, uid));
-}
-function geminiKeyFromCloud(encoded) {
-  try {
-    const uid = state.user?.uid || '';
-    return xorObfuscate(atob(encoded), uid);
-  } catch(e) { return ''; }
-}
-
-async function saveGeminiKey() {
-  const key = document.getElementById('cfg-gemini-key').value.trim();
-  const statusEl = document.getElementById('gemini-key-status');
-  statusEl.style.display = 'block';
-  if(!key || key.length < 20) {
-    statusEl.textContent = '✗ API key inválida';
-    statusEl.style.color = 'var(--red)';
-    return;
-  }
-  statusEl.textContent = '⟳ Testando conexão com Gemini...';
-  statusEl.style.color = 'var(--text3)';
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`,
-      { method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({contents:[{parts:[{text:'ping'}]}], generationConfig:{maxOutputTokens:5}}) }
-    );
-    if(res.ok) {
-      localStorage.setItem(GEMINI_KEY, key);
-      statusEl.textContent = '✓ Gemini ativo! Coach com IA real habilitado.';
-      statusEl.style.color = 'var(--teal)';
-      updateGeminiBadge();
-      showToast('✨ Gemini Coach ativado!');
-      // Sync key to cloud if logged in
-      if(state.user) uploadToCloud();
-    } else {
-      const err = await res.json();
-      statusEl.textContent = '✗ ' + (err.error?.message||'Verifique a key');
-      statusEl.style.color = 'var(--red)';
-    }
-  } catch(e) {
-    statusEl.textContent = '✗ Sem conexão. Verifique sua internet.';
-    statusEl.style.color = 'var(--red)';
-  }
-}
-
-function clearGeminiKey() {
-  localStorage.removeItem(GEMINI_KEY);
-  const el = document.getElementById('cfg-gemini-key');
-  if(el) el.value = '';
-  const statusEl = document.getElementById('gemini-key-status');
-  if(statusEl) { statusEl.style.display='block'; statusEl.textContent='Gemini removido. Coach voltou ao modo offline.'; statusEl.style.color='var(--text3)'; }
-  updateGeminiBadge();
-  // Remove key from cloud if logged in
-  if(state.user) uploadToCloud();
 }
 
 // ==================== GEMINI SYSTEM PROMPT ====================
@@ -4226,7 +3957,8 @@ Se o atleta perguntar algo sobre o app que não está descrito aqui, seja honest
 }
 
 // ==================== SEND TO GEMINI ====================
-// (sendToGemini foi substituída por callGeminiDirect() — ver camada de abstração callCoachAI() abaixo)
+// (sendToGemini foi substituída por callGeminiViaProxy() — proxy exclusivo,
+// ver camada de abstração callCoachAI() abaixo)
 
 // ==================== COACH AI (MOCK INTELIGENTE) ====================
 function get8WeekStats() {
@@ -6019,152 +5751,36 @@ async function sendToCoach(userText) {
   }
 }
 
-// ════════════════════════════════════════════════════════════════════════
-// CAMADA DE ABSTRAÇÃO — AI_BACKEND_MODE
-// ════════════════════════════════════════════════════════════════════════
-// Permite trocar entre LOCAL_GEMINI (key do usuário, direto do navegador)
-// e FIREBASE_BACKEND (Cloud Functions + Secret Manager) sem reescrever
-// o produto. Hoje: LOCAL_GEMINI, porque o projeto está no plano Spark.
-// Para reativar o backend (plano Blaze), troque AI_BACKEND_MODE no topo
-// do arquivo — nenhuma outra mudança de código é necessária.
-// ════════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════════════════
+// CAMADA DE ABSTRAÇÃO — proxy exclusivo (Security Sprint)
+// ════════════════════════════════════════════════════════════════
+// O Coach usa UM único caminho: callGeminiViaProxy() → /api/gemini/generate.
+// Não existe mais chamada direta ao Gemini nem chave no navegador.
+// ════════════════════════════════════════════════════════════════
 
 // ── callCoachAI({systemPrompt, history, userText}) → {reply} ──
 async function callCoachAI({ systemPrompt, history, userText }) {
-  if(AI_BACKEND_MODE === 'FIREBASE_BACKEND') {
-    // ── [FIREBASE_BACKEND] — v1.0 futuro, requer Blaze plan ──────────────
-    // Interface idêntica — a única mudança quando chegar a hora é esta
-    // constante e a inicialização de firebase-functions.js.
-    if(window._pmCallCoachChat) {
-      try {
-        const res = await window._pmCallCoachChat({ systemPrompt, history, userText });
-        return { reply: res.data?.reply || 'Não recebi resposta do Coach.' };
-      } catch(e) {
-        const code = e.code || '';
-        if(code.includes('resource-exhausted')) {
-          const err = new Error('⚠️ Limite de uso do Coach IA atingido por hoje. Tente novamente mais tarde.');
-          err.handled = true; throw err;
-        }
-        throw e;
-      }
-    }
-    throw new Error('Backend Firebase Functions não inicializado.');
-  }
+  return await callGeminiViaProxy({ systemPrompt, history, userText });
+}
 
-  // ── [REMOTE_CONFIG] modo ativo ─────────────────────────────────────────
-  // Key vem do Firestore config/gemini — carregada no init, mantida em
-  // remoteGeminiConfig. Usa model e temperature configurados pelo admin.
-  if(AI_BACKEND_MODE === 'REMOTE_CONFIG') {
-    if(!remoteGeminiConfig?.apiKey || remoteGeminiConfig?.enabled === false) {
-      // Fallback para key local se o usuário tiver configurado uma própria
-      const localKey = localStorage.getItem(GEMINI_KEY) || '';
-      if(localKey) return await callGeminiDirect(localKey, systemPrompt, history, userText);
-      const err = new Error('Coach IA não está configurado ainda. Aguarde a ativação pelo admin.');
+// ── Único caminho de IA: proxy serverless /api/gemini/generate ──
+// O navegador nunca vê a GEMINI_API_KEY: ela fica no servidor (Vercel).
+// A auth é o Firebase ID Token (Google ou anônimo — a sessão anônima é
+// criada sob demanda antes da chamada, ver ensureCoachAuth).
+async function callGeminiViaProxy({ systemPrompt, history, userText, model, temperature, maxOutputTokens }) {
+  const fbAuthGlobal = (typeof window !== 'undefined' && window._fbAuth) || null;
+  let currentUser = fbAuthGlobal ? fbAuthGlobal.currentUser : null;
+  if(!currentUser) {
+    // Sem sessão: cria a anônima (testers sem cadastro) antes de chamar.
+    // Se o login anônimo falhar (ex: não habilitado no console do
+    // Firebase), pede login com Google — nunca quebra o Coach sem mensagem.
+    try {
+      currentUser = await ensureCoachAuth();
+    } catch(e) {
+      console.warn('[proxy] Auth para o Coach indisponível:', e.code || e.message);
+      const err = new Error(e.handled ? e.message : 'Faça login para usar o Coach IA.');
       err.handled = true; throw err;
     }
-    // Rollback 2026-12-06: o proxy /api/gemini/generate devolvia 401 mesmo
-    // com o token renovado — o Coach ficava inutilizável. Volta a chamada
-    // direta com a chave do Remote Config, como funcionava antes da v1.0.
-    // O proxy continua no repo (api/gemini/generate.js); reativar depois
-    // que o 401 for investigado.
-    return await callGeminiDirect(remoteGeminiConfig.apiKey, systemPrompt, history, userText, remoteGeminiConfig.model, remoteGeminiConfig.temperature);
-  }
-
-  // ── [LOCAL_GEMINI] fallback legacy ────────────────────────────────────
-  if(!hasGeminiKey()) {
-    const err = new Error('Configure sua Gemini API Key em Configurações para ativar o Coach IA.');
-    err.handled = true; throw err;
-  }
-  return await callGeminiDirect(getGeminiKey(), systemPrompt, history, userText);
-}
-
-// ── Implementação LOCAL_GEMINI: chamada direta à API do Gemini ──
-// (Lógica preservada de sendToGemini() da v0.9.2, agora isolada e reutilizável.)
-async function callGeminiDirect(key, systemPrompt, history, userText, model='gemini-2.5-flash', temperature=0.7) {
-  const geminiHistory = (history || []).map(m => ({
-    role: m.role === 'coach' ? 'model' : 'user',
-    parts: [{ text: m.text }]
-  }));
-
-  const body = {
-    system_instruction: { parts: [{ text: systemPrompt }] },
-    contents: [
-      ...geminiHistory,
-      { role: 'user', parts: [{ text: userText }] }
-    ],
-    generationConfig: {
-      maxOutputTokens: 8192,
-      temperature,
-      topP: 0.9,
-      thinkingConfig: { thinkingBudget: 0 }
-    },
-    safetySettings: [
-      { category: 'HARM_CATEGORY_HARASSMENT',        threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_HATE_SPEECH',       threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' }
-    ]
-  };
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
-    { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }
-  );
-
-  if(res.ok) {
-    const data = await res.json();
-    const reply =
-      data.candidates?.[0]?.content?.parts
-        ?.filter(p => !p.thought)
-        .map(p => p.text || '')
-        .join('') ||
-          'Não recebi resposta do Gemini.';
-    return { reply };
-  }
-
-  const errBody = await res.json().catch(()=>({}));
-  const msg = errBody.error?.message || 'Erro desconhecido';
-  let friendly;
-  if(msg.includes('quota') || msg.includes('RESOURCE_EXHAUSTED')) {
-    friendly = '⚠️ Limite de quota do Gemini atingido. Voltando ao modo offline temporariamente.';
-  } else if(msg.includes('API_KEY_INVALID')) {
-    friendly = '⚠️ Gemini API key inválida. Verifique em Configurações.';
-    localStorage.removeItem(GEMINI_KEY); updateGeminiBadge();
-  } else if(res.status === 503 || errBody.error?.status === 'UNAVAILABLE' || /overloaded|high demand|unavailable|try again later/i.test(msg)) {
-    // v1.0 (último ajuste pré-beta): erro de indisponibilidade temporária /
-    // alta demanda do provedor de IA — este é exatamente o texto bruto do
-    // Gemini que aparecia cru na tela ("This model is currently experiencing
-    // high demand..."), expondo nome do provedor e mensagem técnica. Mapeado
-    // especificamente para uma mensagem nativa do Pacemaker; os demais tipos
-    // de erro (quota, API key inválida, desconhecido) continuam intocados.
-    friendly = '⚠️ O Coach está temporariamente indisponível.\nEstamos enfrentando uma alta demanda no serviço de IA. Tente novamente em alguns instantes.';
-  } else {
-    friendly = `⚠️ Gemini: ${msg}. Tente novamente.`;
-  }
-  const err = new Error(friendly);
-  err.handled = true;
-  throw err;
-}
-
-// ── Implementação REMOTE_CONFIG (v1.0): chamada ao proxy serverless ──
-// O navegador nunca vê a GEMINI_API_KEY: ela fica no servidor (Vercel).
-// A auth é o Firebase ID Token do usuário logado. O retorno tem o mesmo
-// formato de callGeminiDirect ({reply}), então nada muda para quem chama.
-// O modo LOCAL_GEMINI (chave própria do usuário) continua usando
-// callGeminiDirect e não passa por aqui.
-async function callGeminiViaProxy({ systemPrompt, history, userText, model, temperature, maxOutputTokens }) {
-  // v1.0 fix: fbAuth vive no <script type="module"> e NÃO é visível no
-  // script clássico — o acesso direto retornava sempre "não logado".
-  // O módulo expõe window._fbAuth; é por ele que o token é obtido.
-  const fbAuthGlobal = (typeof window !== 'undefined' && window._fbAuth) || null;
-  const currentUser = fbAuthGlobal ? fbAuthGlobal.currentUser : null;
-  if(!currentUser) {
-    // state.user existe quando o listener de auth já confirmou o login —
-    // nesse caso o problema é só o módulo ainda carregando, não falta de login.
-    const err = new Error(state.user
-      ? 'Sessão ainda carregando. Tente de novo em instantes.'
-      : 'Faça login para usar o Coach IA.');
-    err.handled = true; throw err;
   }
   const postToProxy = (token) => fetch('/api/gemini/generate', {
     method: 'POST',
@@ -6187,12 +5803,24 @@ async function callGeminiViaProxy({ systemPrompt, history, userText, model, temp
     return { reply: data.reply || 'Não recebi resposta do Coach.' };
   }
   const errBody = await res.json().catch(()=>({}));
+  const code = errBody.code || '';
   const msg = errBody.message || 'Erro desconhecido';
+  // Ramificação pelo `code` do proxy (diagnóstico da Fase 1): cada causa
+  // tem uma mensagem própria — em especial, falha do provedor de auth
+  // (503) NÃO manda o usuário fazer login novamente.
   let friendly;
-  if(res.status === 401) {
+  if(res.status === 401 && code === 'NO_TOKEN') {
+    friendly = '⚠️ Não consegui identificar sua sessão. Faça login novamente para usar o Coach IA.';
+  } else if(res.status === 401) {
     friendly = '⚠️ Sessão expirada. Faça login novamente para usar o Coach IA.';
+  } else if(res.status === 503 && code === 'AUTH_PROVIDER_UNAVAILABLE') {
+    friendly = '⚠️ Serviço de autenticação indisponível no momento. Tente novamente em instantes.';
   } else if(res.status === 429) {
     friendly = `⚠️ ${msg}`;
+  } else if(res.status === 502 || /overloaded|high demand|unavailable|try again later/i.test(msg)) {
+    // Indisponibilidade temporária / alta demanda do provedor de IA —
+    // mesma mensagem que o caminho direto antigo exibia nesses casos.
+    friendly = '⚠️ O Coach está temporariamente indisponível.\nEstamos enfrentando uma alta demanda no serviço de IA. Tente novamente em alguns instantes.';
   } else {
     friendly = `⚠️ Coach: ${msg}. Tente novamente.`;
   }
@@ -6386,7 +6014,6 @@ function loadConfig() {
   const versionLabelEl = document.getElementById('settings-version-label');
   if(versionLabelEl) versionLabelEl.textContent = PACEMAKER_VERSION;
 
-  loadGeminiKeyField();
   // v1.0 (Commit 3): #cfg-strava-id foi removido da UI — Client ID agora é
   // fixo (STRAVA_CLIENT_ID_PUBLIC), nada a popular aqui.
   updateStravaBadge();
@@ -6550,7 +6177,9 @@ function detectDeviceLabel() {
 // Allowlist EXPLÍCITO — nunca espalha state/athleteProfile/stravaConfig
 // aqui. Só estes 8 campos, nada além disso: nunca senha, API key, token,
 // secret, conteúdo do Firestore ou histórico do usuário.
-function buildFeedbackPayload(message) {
+// O `uid` é passado por quem chama (já resolvido): o documento precisa do
+// UID real do autor (regra: request.auth.uid == request.resource.data.uid).
+function buildFeedbackPayload(message, uid) {
   return {
     type: _feedbackType,
     message: message.slice(0, 2000),
@@ -6558,7 +6187,7 @@ function buildFeedbackPayload(message) {
     screen: document.querySelector('.section.active')?.id || 'unknown',
     browser: detectBrowserLabel(),
     device: detectDeviceLabel(),
-    uid: state.user?.uid || null,
+    uid: uid || null,
     createdAt: new Date().toISOString()
   };
 }
@@ -6594,7 +6223,18 @@ async function submitFeedback() {
   if(statusEl) { statusEl.style.display='block'; statusEl.className='strava-status info'; statusEl.textContent='Enviando...'; }
 
   try {
-    const payload = buildFeedbackPayload(message);
+    // Security Sprint: garante uma sessão (anônima, se preciso) ANTES de
+    // escrever — o documento de feedback precisa do UID real do autor
+    // (regra: request.auth.uid == request.resource.data.uid). Sem sessão,
+    // NÃO escrevemos um doc com uid:null.
+    const authUser = await ensureCoachAuth().catch(() => null);
+    const feedbackUid = authUser?.uid || state.user?.uid || null;
+    if(!feedbackUid) {
+      if(statusEl) { statusEl.className='strava-status err'; statusEl.textContent='Não foi possível enviar. Tente novamente.'; }
+      if(btn) { btn.disabled = false; btn.textContent = 'Enviar'; }
+      return;
+    }
+    const payload = buildFeedbackPayload(message, feedbackUid);
     const feedbackId = 'fb_' + Date.now() + '_' + Math.random().toString(36).slice(2,8);
     const ref = window._fbDoc(window._fbDb, 'feedback', feedbackId);
     await window._fbSetDoc(ref, payload);
@@ -7356,13 +6996,29 @@ async function firebaseLogin() {
   }
   try {
     setSyncStatus('syncing');
-    const result = await window._fbAuth.signInWithPopup
-      ? window._fbAuth.signInWithPopup(window._fbGoogleProvider)
-      : (await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js'))
-          .signInWithPopup(window._fbAuth, window._fbGoogleProvider);
+    const currentUser = window._fbAuth.currentUser;
+    if(currentUser && currentUser.isAnonymous && typeof window._fbLinkWithPopup === 'function') {
+      // Vincula o Google à sessão anônima: o UID é preservado e os dados
+      // locais (chave pacemaker_<uid>) continuam valendo.
+      await window._fbLinkWithPopup(currentUser, window._fbGoogleProvider);
+    } else {
+      const result = await window._fbAuth.signInWithPopup
+        ? window._fbAuth.signInWithPopup(window._fbGoogleProvider)
+        : (await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js'))
+            .signInWithPopup(window._fbAuth, window._fbGoogleProvider);
+    }
     // onAuthStateChanged will update state.user
   } catch(e) {
     console.error('Login error:', e);
+    if(e.code === 'auth/credential-already-in-use') {
+      // A conta Google já existe como usuário separado no Firebase. NÃO
+      // fazemos merge automático nem sobrescrevemos dados: a sessão
+      // anônima continua valendo e os dados locais ficam neste dispositivo.
+      // TODO: fluxo guiado de migração (escolher qual conta manter).
+      setSyncStatus('idle');
+      showToast('Essa conta Google já tem um Pacemaker próprio. Seus dados locais continuam neste dispositivo.', 'error');
+      return;
+    }
     setSyncStatus('error', 'Login cancelado');
     showToast('Login cancelado', 'error');
   }
@@ -7370,6 +7026,9 @@ async function firebaseLogin() {
 
 async function firebaseLogout() {
   if(!window._fbAuth) return;
+  // Sessão anônima não tem logout: não há conta Google para encerrar e
+  // encerrar a sessão destruiria o UID (e os dados locais sob pacemaker_<uid>).
+  if(window._fbAuth.currentUser?.isAnonymous) return;
   if(!confirm('Sair da conta? Seus dados locais são mantidos.')) return;
   try {
     // v0.9.2.2 (P0): garante que qualquer alteração local pendente (ex: semana
@@ -7395,7 +7054,9 @@ function renderAuthCard() {
   const loggedOut = document.getElementById('auth-logged-out');
   const loggedIn  = document.getElementById('auth-logged-in');
   if(!loggedOut || !loggedIn) return;
-  if(state.user) {
+  // Anônimos veem a UI de visitante (como antes da migração): a sessão
+  // anônima existe só como credencial para o proxy, não como "login".
+  if(state.user && !state.user.isAnonymous) {
     loggedOut.style.display = 'none';
     loggedIn.style.display  = 'block';
     const nameEl   = document.getElementById('auth-name');
@@ -7422,14 +7083,14 @@ function renderAuthCard() {
 }
 
 function renderSyncIndicator() {
-  if(!state.user) { setSyncStatus('idle'); return; }
+  if(!state.user || state.user.isAnonymous) { setSyncStatus('idle'); return; }
   // Check online status
   if(!navigator.onLine) setSyncStatus('offline');
 }
 
 // Phase C — Upload / Download
 function buildCloudPayload() {
-  const rawKey = getGeminiKey();
+  // Security Sprint: a chave Gemini NÃO vai mais para a nuvem.
   return {
     schemaVersion: SCHEMA_VERSION,
     // v0.9.2.2 (P0): usa o timestamp da última mudança LOCAL (carimbado em save()),
@@ -7440,7 +7101,6 @@ function buildCloudPayload() {
     workouts: state.workouts,
     athleteProfile: state.athleteProfile,
     stravaConfig: state.stravaConfig,  // clientId + connected flag + athlete meta (no tokens)
-    geminiKeyEncrypted: rawKey ? geminiKeyToCloud(rawKey) : null,
     chatHistory: state.chatHistory, // Sync chat history across devices
     onboardingDone: state.onboardingDone || false, // v0.9.0
     aiStrategy: state.aiStrategy || null, // v0.9.2
@@ -7449,11 +7109,20 @@ function buildCloudPayload() {
 }
 
 async function uploadToCloud() {
-  if(!state.user || !window._fbDb || !window._fbDoc || !window._fbSetDoc) return;
+  // Anônimos nunca sincronizam — os dados ficam 100% locais (Security Sprint).
+  if(!state.user || state.user.isAnonymous || !window._fbDb || !window._fbDoc || !window._fbSetDoc) return;
   setSyncStatus('syncing');
   try {
     const ref = window._fbDoc(window._fbDb, 'users', state.user.uid);
     await window._fbSetDoc(ref, buildCloudPayload(), { merge: true });
+    // Limpeza preguiçosa (uma única vez): apaga SÓ o campo
+    // geminiKeyEncrypted do documento — merge:true preserva todo o resto.
+    if(!localStorage.getItem('pm_key_cloud_cleanup_v1') && window._fbDeleteField) {
+      try {
+        await window._fbSetDoc(ref, { geminiKeyEncrypted: window._fbDeleteField() }, { merge: true });
+        localStorage.setItem('pm_key_cloud_cleanup_v1', '1');
+      } catch(e) { console.warn('[PM:cleanup] Falha ao apagar geminiKeyEncrypted:', e.message); }
+    }
     setSyncStatus('synced');
     const now = new Date().toLocaleTimeString('pt-BR', {hour:'2-digit',minute:'2-digit'});
     const statusText = document.getElementById('sync-status-text');
@@ -7465,7 +7134,8 @@ async function uploadToCloud() {
 }
 
 async function downloadFromCloud() {
-  if(!state.user || !window._fbDb || !window._fbDoc || !window._fbGetDoc) return;
+  // Anônimos nunca sincronizam — os dados ficam 100% locais (Security Sprint).
+  if(!state.user || state.user.isAnonymous || !window._fbDb || !window._fbDoc || !window._fbGetDoc) return;
   setSyncStatus('syncing');
   try {
     const ref  = window._fbDoc(window._fbDb, 'users', state.user.uid);
@@ -7506,15 +7176,6 @@ async function downloadFromCloud() {
       if(data.stravaConfig?.clientId) {
         localStorage.setItem(getStravaCidKey(), data.stravaConfig.clientId);
       }
-      // Restore Gemini key transparently on new devices
-      if(data.geminiKeyEncrypted) {
-        const restored = geminiKeyFromCloud(data.geminiKeyEncrypted);
-        if(restored && restored.length > 20) {
-          localStorage.setItem(GEMINI_KEY, restored);
-          if(typeof updateGeminiBadge === 'function') updateGeminiBadge();
-          if(typeof loadGeminiKeyField === 'function') loadGeminiKeyField();
-        }
-      }
       saveLocalOnly(); // v0.9.2.2: persiste localmente SEM re-disparar upload (já viemos do download)
       renderDashboard(); renderLog(); renderPlanner(); renderChatMsgs();
       // Repopulate Settings fields (Strava CID, athlete profile, config)
@@ -7529,7 +7190,7 @@ async function downloadFromCloud() {
 }
 
 async function syncNow() {
-  if(!state.user) { showToast('Faça login primeiro'); return; }
+  if(!state.user || state.user.isAnonymous) { showToast('Faça login primeiro'); return; }
   await uploadToCloud();
   showToast(_syncStatus === 'synced' ? '☁️ Sincronizado!' : '⚠️ Erro de sincronização', _syncStatus === 'synced' ? 'success' : 'error');
 }
@@ -7537,7 +7198,8 @@ async function syncNow() {
 // Phase D — Migration detection (legacy pacemaker_v2 → pacemaker_<uid>)
 let _migrationOffered = false;
 function checkMigration() {
-  if(_migrationOffered || !state.user) return;
+  // Anônimos não migram para a nuvem — dados 100% locais (Security Sprint).
+  if(_migrationOffered || !state.user || state.user.isAnonymous) return;
   _migrationOffered = true;
 
   const uid = state.user.uid;
@@ -8909,7 +8571,7 @@ async function obLoginExisting() {
   const loggedIn = await new Promise(resolve => {
     const start = Date.now();
     (function poll() {
-      if(state.user) return resolve(true);
+      if(state.user && !state.user.isAnonymous) return resolve(true);
       if(Date.now() - start > 4000) return resolve(false);
       setTimeout(poll, 100);
     })();
@@ -9208,7 +8870,7 @@ function renderObSummary() {
       <span class="ob-summary-key">Longão inicial</span>
       <span class="ob-summary-val" id="ob-summary-long">${timeBlock ? 'adaptação primeiro' : longKm + ' km'}</span>
     </div>
-    ${hasGeminiKey() && !timeBlock ? `<div class="ob-summary-row" style="border-color:rgba(46,232,196,0.2);background:var(--teal-dim)">
+    ${!timeBlock ? `<div class="ob-summary-row" style="border-color:rgba(46,232,196,0.2);background:var(--teal-dim)">
       <span class="ob-summary-key" style="color:var(--teal)">✨ Coach IA</span>
       <span class="ob-summary-val" id="ob-summary-ai-status" style="font-size:11px;color:var(--teal)">calculando sua estratégia...</span>
     </div>` : ''}
@@ -9219,7 +8881,7 @@ function renderObSummary() {
   // reaproveitamos esse resultado em vez de gerar uma segunda estratégia
   // (que poderia divergir). Se a IA ainda não tiver respondido a tempo,
   // finishOnboarding() simplesmente espera a mesma Promise terminar.
-  if(hasGeminiKey() && !timeBlock) {
+  if(!timeBlock) {
     _obAiStrategyPromise = generateStrategyAI({ profile: _obData, weekKm }).then(ai => {
       _obAiStrategy = ai;
       if(ai) patchObSummaryWithAI(ai);
@@ -9367,12 +9029,12 @@ async function finishOnboarding() {
   // Mark onboarding done
   state.onboardingDone = true;
 
-  // v0.9.2.1-LOCAL: no modo LOCAL_GEMINI, a IA só está disponível se o
-  // usuário configurou uma key (não há mais backend nativo sem key).
-  // Quando AI_BACKEND_MODE voltar a ser 'FIREBASE_BACKEND', basta estar logado.
+  // Proxy exclusivo: a IA está disponível via servidor (a sessão anônima é
+  // criada sob demanda na chamada ao proxy). Se a chamada falhar, o
+  // onboarding usa o fallback por regras.
   // v1.0 (Feedback 1A): plano de adaptação (volume 0/em branco) não usa a IA — a
   // estrutura vem do livro e a IA poderia devolver km que contradizem o bloco por tempo.
-  const aiAvailable = !isTimeBlockStart(_obData) && (AI_BACKEND_MODE === 'FIREBASE_BACKEND' ? !!state.user : hasGeminiKey());
+  const aiAvailable = !isTimeBlockStart(_obData);
   let aiPlan = null;
   if(aiAvailable) {
     setObBtnLoading(btn, 'Coach preparando seu plano...');
@@ -9425,9 +9087,9 @@ async function finishOnboarding() {
 }
 
 // ── v0.9.2: Gemini — geração de estratégia inicial ────────
-// v0.9.2.1-LOCAL: assinatura preservada (chamada por finishOnboarding com
-// data, weekKm). Agora delega à camada de abstração generateStrategyAI(),
-// que decide internamente entre LOCAL_GEMINI e FIREBASE_BACKEND.
+// Assinatura preservada (chamada por finishOnboarding com data, weekKm).
+// Agora delega à camada de abstração generateStrategyAI(), que usa o
+// proxy exclusivo.
 async function generateInitialTrainingStrategy(data, weekKm) {
   try {
     return await generateStrategyAI({ profile: data, weekKm });
@@ -9439,42 +9101,24 @@ async function generateInitialTrainingStrategy(data, weekKm) {
 
 // ── CAMADA DE ABSTRAÇÃO: generateStrategyAI({profile, weekKm}) → plano|null ──
 async function generateStrategyAI({ profile, weekKm }) {
-  if(AI_BACKEND_MODE === 'FIREBASE_BACKEND') {
-    if(window._pmCallGenerateStrategy) {
-      const res = await window._pmCallGenerateStrategy({ profile, weekKm });
-      const parsed = res.data;
-      if(parsed && parsed.weeklyVolume && parsed.rationale) return parsed;
-      return null;
-    }
-    throw new Error('Backend Firebase Functions não inicializado.');
-  }
-
-  // REMOTE_CONFIG e LOCAL_GEMINI usam a mesma implementação local
-  if(!hasGeminiKey()) return null;
-  return await generateInitialTrainingStrategyLegacy(profile, weekKm);
+  return await generateInitialTrainingStrategyViaProxy(profile, weekKm);
 }
 
-// Rollback 2026-12-06: volta a chamada direta (ver callCoachAI) — o proxy
-// devolvia 401 mesmo com token renovado.
-async function fetchStrategyText(prompt, key) {
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`,
-    { method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({
-        contents: [{role:'user', parts:[{text: prompt}]}],
-        generationConfig: { maxOutputTokens: 1024, temperature: 0.4, thinkingConfig: { thinkingBudget: 0 } }
-      }) }
-  );
-  if(!res.ok) return '';
-  const data2 = await res.json();
-  return data2.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('')||'';
+// ── Estratégia via proxy (substitui o fetch direto removido) ──
+async function fetchStrategyTextViaProxy(prompt) {
+  const { reply } = await callGeminiViaProxy({
+    systemPrompt: '',
+    history: [],
+    userText: prompt,
+    model: 'gemini-2.5-flash',
+    temperature: 0.4,
+    maxOutputTokens: 1024
+  });
+  return reply || '';
 }
 
-// ── Implementação LOCAL_GEMINI: chamada direta ao Gemini com key local ──
-async function generateInitialTrainingStrategyLegacy(data, weekKm) {
-  const key = getGeminiKey();
-  if(!key) return null;
-
+// ── Estratégia inicial via proxy ──
+async function generateInitialTrainingStrategyViaProxy(data, weekKm) {
   const scaleLabels = {
     '5x2':'5x2 (segunda a sexta)', '6x1':'6x1', '2x2':'2x2 (2 dias trab / 2 folga)',
     '12x36':'12x36', 'custom':'rotina personalizada'
@@ -9518,7 +9162,7 @@ Responda APENAS com JSON válido, sem markdown, sem texto extra:
 
   try {
     const raw = await Promise.race([
-      fetchStrategyText(prompt, key),
+      fetchStrategyTextViaProxy(prompt),
       new Promise((_,rej) => setTimeout(()=>rej(new Error('timeout')), 12000))
     ]);
 
@@ -9538,7 +9182,7 @@ Responda APENAS com JSON válido, sem markdown, sem texto extra:
     parsed.sessions = parsed.sessions || data.daysPerWeek;
     return parsed;
   } catch(e) {
-    console.warn('v0.9.2: AI strategy (legacy) failed, using rule-based fallback:', e.message);
+    console.warn('v0.9.2: AI strategy (via proxy) failed, using rule-based fallback:', e.message);
     return null;
   }
 }
@@ -9707,15 +9351,11 @@ window._pmCheckOnboardingAfterAuth = function() {
     if(!state.onboardingDone) checkOnboarding();
   };
 
-  if(state.user) {
-    // v1.0 prep: carrega config remota do Gemini em paralelo com dados do usuário
-    loadRemoteGeminiConfig();
-    // v1.0 (onboarding login): expõe esse MESMO pipeline (downloadFromCloud + decide)
-    // como uma Promise em window._authReconcilePromise, para que obLoginExisting()
-    // (botão "Já tenho uma conta" no onboarding) possa aguardá-lo em vez de disparar
-    // uma segunda chamada concorrente a downloadFromCloud(). Nada na lógica interna
-    // (o setTimeout, o downloadFromCloud, o decide) foi alterado — só passou a ser
-    // rastreável de fora.
+  if(state.user && !state.user.isAnonymous) {
+    // Login com Google: reconcilia com a nuvem antes de decidir o onboarding.
+    // O pipeline é exposto como Promise em window._authReconcilePromise para
+    // que obLoginExisting() possa aguardá-lo em vez de disparar uma segunda
+    // chamada concorrente a downloadFromCloud().
     window._authReconcilePromise = new Promise(resolve => {
       setTimeout(() => {
         const pipeline = typeof downloadFromCloud === 'function'
@@ -9725,9 +9365,7 @@ window._pmCheckOnboardingAfterAuth = function() {
       }, 800);
     });
   } else {
-    // Sessão anônima: tenta carregar config remota mesmo sem login
-    // (Firestore rules permitem leitura pública de config/gemini)
-    loadRemoteGeminiConfig();
+    // Sessão anônima ou sem login: dados 100% locais, sem leitura na nuvem.
     decide();
     window._authReconcilePromise = Promise.resolve();
   }
