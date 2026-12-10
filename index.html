@@ -2375,6 +2375,28 @@ function showToast(msg, type='success') {
   t.classList.add('show');
   setTimeout(()=>t.classList.remove('show'),2200);
 }
+// ── XSS: escape de conteúdo dinâmico ────────────────────────
+// escapeHtml(): escapa &, <, >, " e ' — para interpolar dados em HTML
+// (texto ou atributo entre aspas duplas). Todo conteúdo que vem do
+// usuário, do Coach (IA), do Strava ou de qualquer fonte externa DEVE
+// passar por aqui antes de ir para innerHTML. Conteúdo estático do app
+// não precisa — e não é tocado.
+// escJsStr(): string segura para handlers inline
+// onclick="fn(<escJsStr>)": JSON.stringify + escapeHtml. O parser HTML
+// decodifica &quot; de volta para " antes do JS avaliar, então o literal
+// continua válido e não há como fechar a string com ' ou ".
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+function escJsStr(value) {
+  return escapeHtml(JSON.stringify(String(value ?? '')));
+}
+
 // v1.0 (Motion P0): setter único para barras .pbar-fill/.mini-bar-fill/.ob-progress-bar,
 // que usam transform:scaleX() em vez de width (GPU-only — ver auditoria de motion).
 // NÃO usar para .week-bar-fill: esse elemento tem texto dentro do próprio fill,
@@ -2877,21 +2899,21 @@ function renderLog() {
 }
 
 function workoutItemHTML(w) {
-  const chip = `<span class="wchip ${typeChipClass(w.type)}">${typeLabel(w.type, w)}</span>`;
+  const chip = `<span class="wchip ${typeChipClass(w.type)}">${escapeHtml(typeLabel(w.type, w))}</span>`;
   const stravaBadge = w.stravaId ? `<span style="font-size:8px;color:#FC4C02;font-family:var(--mono);margin-left:6px">STRAVA</span>` : '';
   const plannedBadge = w.planned ? `<span style="font-size:8px;color:var(--text3);font-family:var(--mono);margin-left:6px;border:0.5px dashed var(--border2);padding:1px 4px;border-radius:3px">PLAN</span>` : '';
   const missedBadge = w.missed ? `<span style="font-size:8px;color:var(--red);font-family:var(--mono);margin-left:6px">PERDIDO</span>` : '';
-  const deleteAction = isCompleted(w) ? `deleteCompletedWorkout('${w.id}')` : `confirmDelete('${w.id}')`;
+  const deleteAction = isCompleted(w) ? `deleteCompletedWorkout(${escJsStr(w.id)})` : `confirmDelete(${escJsStr(w.id)})`;
   if(w.missed) return '';
   const titleLine = w.type === 'strength'
-    ? `<span style="font-weight:400;color:var(--text2)">${typeLabel(w.type, w)}${w.duration?' · '+w.duration+'min':''}</span>${stravaBadge}${plannedBadge}${missedBadge}`
-    : `${w.dist?`<span style="color:var(--text)">${w.dist} km</span> · `:''}<span style="font-weight:400;color:var(--text2)">${typeLabel(w.type, w)}</span>${stravaBadge}${plannedBadge}${missedBadge}`;
-  return `<div class="workout-item" id="wi-${w.id}" data-id="${w.id}">
+    ? `<span style="font-weight:400;color:var(--text2)">${escapeHtml(typeLabel(w.type, w))}${w.duration?' · '+w.duration+'min':''}</span>${stravaBadge}${plannedBadge}${missedBadge}`
+    : `${w.dist?`<span style="color:var(--text)">${w.dist} km</span> · `:''}<span style="font-weight:400;color:var(--text2)">${escapeHtml(typeLabel(w.type, w))}</span>${stravaBadge}${plannedBadge}${missedBadge}`;
+  return `<div class="workout-item" id="wi-${escapeHtml(w.id)}" data-id="${escapeHtml(w.id)}">
     <div class="workout-item-actions">
-      <div class="wact-edit" onclick="editWorkout('${w.id}')">✏️ Editar</div>
+      <div class="wact-edit" onclick="editWorkout(${escJsStr(w.id)})">✏️ Editar</div>
       <div class="wact-del" onclick="${deleteAction}">🗑 Apagar</div>
     </div>
-    <div class="workout-item-inner" onclick="editWorkout('${w.id}')">
+    <div class="workout-item-inner" onclick="editWorkout(${escJsStr(w.id)})">
       <div class="workout-item-header">
         <div>
           <div class="workout-item-title">${titleLine}</div>
@@ -2906,7 +2928,7 @@ function workoutItemHTML(w) {
         ${w.rpe?`<span class="wstat">RPE <strong>${w.rpe}/10</strong></span>`:''}
         ${w.fatigue?`<span class="wstat">Fadiga <strong>${w.fatigue}/5</strong></span>`:''}
       </div>
-      ${w.notes&&!w.planned?`<div class="workout-item-notes">"${w.notes.substring(0,120)}${w.notes.length>120?'...':''}"</div>`:''}
+      ${w.notes&&!w.planned?`<div class="workout-item-notes">"${escapeHtml(w.notes.substring(0,120))}${w.notes.length>120?'...':''}"</div>`:''}
     </div>
   </div>`;
 }
@@ -2981,7 +3003,7 @@ function renderPlanner() {
     const div = document.createElement('div');
     div.className = `cal-day ${isWork?'work':'off'}${isTod?' today':''}`;
     const content = getCalDayContent(dateStr, isWork);
-    div.innerHTML = `<div class="cal-day-num">${day}</div><div class="cal-day-type">${isWork?'Trab':'Folga'}</div>${content.text?`<div class="cal-workout-text" style="${content.extraStyle}">${content.text}</div>`:''}${content.chip||''}`;
+    div.innerHTML = `<div class="cal-day-num">${day}</div><div class="cal-day-type">${isWork?'Trab':'Folga'}</div>${content.text?`<div class="cal-workout-text" style="${content.extraStyle}">${escapeHtml(content.text)}</div>`:''}${content.chip||''}`;
     div.onclick = ()=> openDayDrawer(dateStr);
     grid.appendChild(div);
   }
@@ -3009,7 +3031,7 @@ function getCalDayContent(dateStr, isWork) {
       : (workout.dist ? workout.dist+'km' : typeLabel(workout.type));
     return {
       text,
-      chip: `<span class="wchip ${typeChipClass(workout.type)}">${typeLabel(workout.type, workout)}</span>`,
+      chip: `<span class="wchip ${typeChipClass(workout.type)}">${escapeHtml(typeLabel(workout.type, workout))}</span>`,
       extraStyle: ''
     };
   }
@@ -3019,7 +3041,7 @@ function getCalDayContent(dateStr, isWork) {
       : (planned.dist ? planned.dist+'km' : typeLabel(planned.type));
     return {
       text,
-      chip: `<span class="wchip ${typeChipClass(planned.type)}" style="opacity:0.7;border:0.5px dashed currentColor">${typeLabel(planned.type, planned)}</span>`,
+      chip: `<span class="wchip ${typeChipClass(planned.type)}" style="opacity:0.7;border:0.5px dashed currentColor">${escapeHtml(typeLabel(planned.type, planned))}</span>`,
       extraStyle: 'opacity:0.85'
     };
   }
@@ -3584,7 +3606,7 @@ function renderRaceIQ() {
   if(targetLine) {
     targetLine.style.display = (hasRacePrediction && hasTargetPace) ? '' : 'none';
     if(hasRacePrediction && hasTargetPace) {
-      targetLine.innerHTML = `Meta: <strong style="color:var(--accent)">${targetLabel}</strong> · Pace: <strong style="color:var(--teal)">${targetPaceStr}</strong>`;
+      targetLine.innerHTML = `Meta: <strong style="color:var(--accent)">${escapeHtml(targetLabel)}</strong> · Pace: <strong style="color:var(--teal)">${targetPaceStr}</strong>`;
     }
   }
   const raceZoneName = document.getElementById('race-pace-zone-name');
@@ -4277,7 +4299,7 @@ function renderChatMsgs() {
       <div class="msg ${m.role}">
         <div class="msg-av ${m.role}">${m.role==='coach'?'PM':'CA'}</div>
         <div class="msg-bubble">
-          ${offlineTag}${m.text.replace(/\n/g,'<br/>')}
+          ${offlineTag}${escapeHtml(m.text).replace(/\n/g,'<br/>')}
           ${planBtn}
         </div>
       </div>`;
@@ -5323,11 +5345,11 @@ function openDayDrawer(dateStr) {
         stepsHTML = `
           ${strengthStep?`<div style="background:var(--purple-dim);border:0.5px solid rgba(155,126,255,0.2);border-radius:8px;padding:10px;margin-bottom:8px">
             <div style="font-size:9px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--purple);margin-bottom:8px">Musculação · Manhã</div>
-            ${(getStrengthStepsForActive(active)||[]).map(s=>`<div class="drawer-step"><div class="drawer-step-icon" style="background:var(--surface2)">${s.icon}</div><div><div class="drawer-step-text">${s.text}</div>${s.detail?`<div class="drawer-step-km">${s.detail}</div>`:''}</div></div>`).join('')}
+            ${(getStrengthStepsForActive(active)||[]).map(s=>`<div class="drawer-step"><div class="drawer-step-icon" style="background:var(--surface2)">${s.icon}</div><div><div class="drawer-step-text">${escapeHtml(s.text)}</div>${s.detail?`<div class="drawer-step-km">${escapeHtml(s.detail)}</div>`:''}</div></div>`).join('')}
           </div>`:''}
           ${runStep?`<div style="background:var(--blue-dim);border:0.5px solid rgba(77,159,255,0.2);border-radius:8px;padding:10px">
             <div style="font-size:9px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--blue);margin-bottom:8px">Corrida Z2 · Noite</div>
-            <div class="drawer-step"><div class="drawer-step-icon" style="background:var(--surface2)">${runStep.icon}</div><div><div class="drawer-step-text">${runStep.text}</div>${runStep.detail?`<div class="drawer-step-km">${runStep.detail}</div>`:''}</div></div>
+            <div class="drawer-step"><div class="drawer-step-icon" style="background:var(--surface2)">${runStep.icon}</div><div><div class="drawer-step-text">${escapeHtml(runStep.text)}</div>${runStep.detail?`<div class="drawer-step-km">${escapeHtml(runStep.detail)}</div>`:''}</div></div>
           </div>`:''}`;
       }
     }
@@ -5336,7 +5358,7 @@ function openDayDrawer(dateStr) {
       stepsHTML = steps.map(s=>`
         <div class="drawer-step">
           <div class="drawer-step-icon" style="background:var(--surface2)">${s.icon}</div>
-          <div><div class="drawer-step-text">${s.text}</div>${s.detail?`<div class="drawer-step-km">${s.detail}</div>`:''}</div>
+          <div><div class="drawer-step-text">${escapeHtml(s.text)}</div>${s.detail?`<div class="drawer-step-km">${escapeHtml(s.detail)}</div>`:''}</div>
         </div>`).join('');
     }
     document.getElementById('dd-steps').innerHTML = stepsHTML;
@@ -6888,10 +6910,10 @@ function renderStravaImportModal(acts) {
     const dt = new Date(a.start_date_local);
     const dateStr = dt.toLocaleDateString('pt-BR',{day:'numeric',month:'short'});
     const typeStr = stravaTypeToPM(a.sport_type||a.type);
-    return `<div class="strava-activity ${isImported?'imported':''}" id="sa-${a.id}" onclick="${isImported?'':`toggleStravaSelect(${a.id})`}">
+    return `<div class="strava-activity ${isImported?'imported':''}" id="sa-${escapeHtml(a.id)}" onclick="${isImported?'':`toggleStravaSelect(${escJsStr(String(a.id))})`}">
       <div class="sa-left">
-        <div class="sa-title">${a.name||'Atividade'} ${isImported?'<span style="color:var(--green);font-size:9px">✓ importado</span>':''}</div>
-        <div class="sa-detail">${dateStr} · ${typeLabel(typeStr)} · ${Math.round(a.moving_time/60)}min${a.average_heartrate?` · FC ${Math.round(a.average_heartrate)}bpm`:''}</div>
+        <div class="sa-title">${escapeHtml(a.name||'Atividade')} ${isImported?'<span style="color:var(--green);font-size:9px">✓ importado</span>':''}</div>
+        <div class="sa-detail">${dateStr} · ${escapeHtml(typeLabel(typeStr))} · ${Math.round(a.moving_time/60)}min${a.average_heartrate?` · FC ${Math.round(a.average_heartrate)}bpm`:''}</div>
       </div>
       <div class="sa-right">
         <div class="sa-dist">${distKm}km</div>
@@ -7570,7 +7592,7 @@ function updateRightPanel() {
         <span class="context-bar-val">${c.wkm} km</span>
       </div>
       <div class="context-bar-item">
-        <span class="context-bar-key">Previsão ${state.config.raceName || 'da prova'}</span>
+        <span class="context-bar-key">Previsão ${escapeHtml(state.config.raceName || 'da prova')}</span>
         <span class="context-bar-val" style="color:var(--accent)">${c.pred?secToTime(c.pred):'--'}</span>
       </div>
     </div>
@@ -7935,7 +7957,7 @@ function renderPlanModalRows() {
         <label style="display:flex;align-items:center;gap:8px;flex:1;flex-wrap:wrap">
           <input type="checkbox" checked onchange="toggleCpmDay(${i},this.checked)" style="accent-color:var(--accent)" />
           <span style="min-width:62px;font-size:11px;font-weight:700;color:var(--text)">${w.day} ${fmt(w.date)}</span>
-          <span class="wchip ${typeChipClass(w.type)}" style="font-size:9px">${typeLabel(w.type)}</span>${extra}
+          <span class="wchip ${typeChipClass(w.type)}" style="font-size:9px">${escapeHtml(typeLabel(w.type))}</span>${extra}
         </label>
         <div style="display:flex;align-items:center;gap:6px">${field}</div>
       </div>`;
@@ -8055,7 +8077,7 @@ function openCoachPlanModal(msgIdx) {
             <div style="font-size:11px;font-weight:700;color:var(--text)">${w.day}</div>
             <div style="font-family:var(--mono);font-size:8px;color:var(--text3)">${w.date?w.date.slice(5):''}</div>
           </div>
-          <span class="wchip ${typeChipClass(w.type)}" style="font-size:9px">${typeLabel(w.type)}</span>
+          <span class="wchip ${typeChipClass(w.type)}" style="font-size:9px">${escapeHtml(typeLabel(w.type))}</span>
         </div>
         <div style="display:flex;align-items:center;gap:6px">${distField}</div>
       </div>`;
@@ -8086,7 +8108,7 @@ function updateCpmSummary() {
   if(elWarn) {
     const warns = getPlanSafetyWarnings(_coachPlanData.workouts);
     elWarn.style.display = warns.length ? 'block' : 'none';
-    elWarn.innerHTML = warns.map(t=>`⚠ ${t.replace(/&/g,'&amp;').replace(/</g,'&lt;')}`).join('<br/>');
+    elWarn.innerHTML = warns.map(t=>`⚠ ${escapeHtml(t)}`).join('<br/>');
   }
 }
 
@@ -9484,12 +9506,12 @@ function showFirstPlanScreen(planData, weekKm, aiPlan=null) {
   const raceLabel = {marathon:'Maratona',half:'Meia Maratona','10k':'10k','5k':'5k',health:'Saúde e Condicionamento'}[_obData.raceType]||'Maratona';
 
   document.getElementById('fp-sub').innerHTML =
-    `${_obData.name}, seu Coach preparou a primeira semana.<br>Confira e começa a correr! 🎉`;
+    `${escapeHtml(_obData.name)}, seu Coach preparou a primeira semana.<br>Confira e começa a correr! 🎉`;
 
   const rationaleRow = aiPlan?.rationale
     ? `<div class="fp-plan-row" style="border-color:rgba(232,245,90,0.15);background:var(--accent-dim)">
         <span class="fp-plan-key" style="color:var(--accent)">✨ Coach diz</span>
-        <span style="font-family:var(--mono);font-size:10px;color:var(--text2);text-align:right;max-width:220px;line-height:1.5">${aiPlan.rationale}</span>
+        <span style="font-family:var(--mono);font-size:10px;color:var(--text2);text-align:right;max-width:220px;line-height:1.5">${escapeHtml(aiPlan.rationale)}</span>
        </div>`
     : '';
 
