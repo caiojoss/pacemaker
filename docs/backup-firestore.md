@@ -213,15 +213,18 @@ Fonte: [Exporting and importing data — Google Cloud](https://docs.cloud.google
 
 Como o export gerenciado exige Blaze, a única opção de backup **sem upgrade** é um **dump via script**, fora do serviço gerenciado do Google:
 
-1. **Script de dump (a implementar, fora deste documento)**: um script Node.js com o Firebase Admin SDK (ou a SDK web com credenciais do dono) que lê todas as coleções (`users`, `feedback` e subcoleções) e grava um arquivo **JSON com data no nome** (ex.: `pacemaker-dump-2026-12-10.json`), guardado fora do Firestore — ex.: no repositório privado, no Google Drive do dono, ou em armazenamento local com cópia externa.
+1. **Scripts de dump e restore (implementados, `scripts/`)**: `scripts/firestore-dump.js` (Node.js + Firebase Admin SDK) lê todas as coleções (`users`, `feedback`, `usage` e subcoleções, recursivamente) e grava um arquivo **JSON com data no nome** (ex.: `pacemaker-dump-2026-12-10-1430.json`), guardado fora do Firestore — ex.: no Google Drive do dono ou em armazenamento local com cópia externa. `scripts/firestore-restore.js` escreve os documentos de volta com merge. Uso completo em `scripts/README.md`.
+   - Credenciais (uma das duas): `--key <chave-de-service-account.json>` (Firebase Console → Configurações do projeto → Contas de serviço → Gerar nova chave privada) ou ADC (`gcloud auth application-default login`; no Cloud Shell o login do usuário já vale). Os scripts recusam rodar sem credencial. Instalar antes: `npm install --no-save firebase-admin`.
    - Usa apenas **leituras** do Firestore, que estão dentro da cota gratuita do Spark (50 mil/dia) — não exige billing nem Cloud Function.
-   - Não é um export oficial: o restore a partir dele exigiria um script de import correspondente (escrever os documentos de volta). Deve ser testado ao menos uma vez.
-   - Atenção: o dump contém dados pessoais dos usuários — tratar como dado sensível (não commitar em repo público; o repo do PACEMAKER é público).
+   - Não é um export oficial: o restore é feito pelo script correspondente (merge — sobrescreve mesmos IDs, não apaga os ausentes no dump). Deve ser testado ao menos uma vez.
+   - Atenção: o dump contém dados pessoais dos usuários — tratar como dado sensível (não commitar em repo público; o repo do PACEMAKER é público). O diretório `backups/` e as chaves de service account estão no `.gitignore`.
 2. **Cadência recomendada sem Blaze: export/dump manual a cada 2 semanas** (quinzenal), e **sempre antes de qualquer operação de risco** (migração, alteração de regras, deploy com mudança de modelo de dados, exclusão em massa). Semanal seria melhor, mas quinzenal é o mínimo realista para um processo manual que depende de alguém lembrar de fazê-lo.
 3. **Registrar cada backup**: data, quem fez, onde o arquivo está, quantos documentos continham `users` e `feedback`, e se o restore foi testado. Uma linha numa planilha ou num arquivo `backups-log.md` no repo interno basta — o que não pode acontecer é o backup existir e ninguém saber onde está.
 4. **Regra de ouro**: nenhum delete em massa e nenhuma migração sem um dump imediatamente antes.
 
-### Decisão pendente para o dono do projeto — upgrade para Blaze
+### Decisão registrada (10/12/2026) — manter o Spark por enquanto
+
+O dono do projeto decidiu **não fazer o upgrade para o Blaze neste momento** e rodar gratuitamente no Spark, usando os scripts de dump/restore (`scripts/`) como backup. O upgrade continua sendo uma opção futura — os fatos abaixo seguem válidos para quando (e se) for reconsiderado.
 
 - **Custo**: não há mensalidade; o Blaze mantém as mesmas cotas gratuitas do Spark e cobra só o excedente. Para o tamanho atual do PACEMAKER, o custo mensal estimado do backup automatizado é **provavelmente US$ 0,00** (ver tabela da seção 3) — mas é preciso **confirmar no console de billing**, e o Blaze exige cartão cadastrado e não tem teto de gastos (só alertas).
 - **Benefício**: desbloqueia o export gerenciado (console e `gcloud`), os backups agendados nativos, o PITR e as Cloud Functions — ou seja, backup automático diário sem depender de memória humana, e recuperação a qualquer minuto dos últimos 7 dias.

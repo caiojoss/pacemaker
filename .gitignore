@@ -1,0 +1,10 @@
+# Firestore backup dumps — contêm dados pessoais, NUNCA commitar.
+backups/
+
+# Service-account keys — credenciais, NUNCA commitar.
+*-service-account*.json
+service-account*.json
+*-firebase-adminsdk-*.json
+
+# Dependências locais (firebase-admin instalado só para rodar os scripts).
+node_modules/
