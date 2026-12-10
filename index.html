@@ -2057,9 +2057,6 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
       <button class="modal-close" onclick="closeModal('modal-legal')">×</button>
     </div>
     <div id="legal-body" style="font-size:12px;line-height:1.7;max-height:62vh;overflow-y:auto"></div>
-    <div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-top:10px;text-align:center;line-height:1.5">
-      Textos em revisão — campos marcados com [PREENCHER] aguardam definição antes da publicação final.
-    </div>
   </div>
 </div>
 
@@ -6236,9 +6233,7 @@ function openFeedbackModal() {
 // ── Política de Privacidade e Termos de Uso (launch hardening) ───────────
 // Textos em PT-BR redigidos para a LGPD a partir dos fluxos reais do app
 // (rascunho em pacemaker-security-sprint/privacidade-termos-draft.md).
-// Campos marcados com [PREENCHER] aguardam definição do responsável pelo
-// app — NÃO remover os marcadores sem preencher. Estes textos não são
-// assessoria jurídica: revisar com um profissional antes de publicar.
+// Estes textos não são assessoria jurídica: revisar com um profissional antes de publicar.
 // [CONFIRMAR] do rascunho resolvidos aqui: o app coleta dados de saúde
 // informados pelo usuário (histórico de lesões e observações para o Coach —
 // campos em Configurações → Memória do Atleta); os limites do Coach são
@@ -6246,12 +6241,12 @@ function openFeedbackModal() {
 // licença declarada.
 const LEGAL_TEXTS = {
 privacy: `
-<p><strong>Última atualização:</strong> [PREENCHER: data da publicação.]</p>
+<p><strong>Última atualização:</strong> 10/12/2026.</p>
 <p>O PACEMAKER é um aplicativo web de treino de corrida e musculação, em fase de beta fechado, hospedado na Vercel.</p>
-<p><strong>Controlador dos dados (responsável pelo tratamento):</strong> [PREENCHER: nome completo da pessoa física ou razão social da pessoa jurídica responsável pelo PACEMAKER.]</p>
-<p><strong>Contato do responsável:</strong> [PREENCHER: e-mail de contato para assuntos de privacidade.]</p>
-<p><strong>Encarregado pelo tratamento de dados (DPO), se houver:</strong> [PREENCHER: nome e e-mail do encarregado, se existir; se não houver, escrever "não há encarregado designado".]</p>
-<p><strong>Endereço / CNPJ:</strong> [PREENCHER: endereço e CNPJ, se o responsável for pessoa jurídica. Se for pessoa física, não incluir endereço residencial — indicar apenas o canal de contato acima.]</p>
+<p><strong>Controlador dos dados (responsável pelo tratamento):</strong> Caio Novaes (pessoa física).</p>
+<p><strong>Contato do responsável:</strong> caiojosenovaes@gmail.com.</p>
+<p><strong>Encarregado pelo tratamento de dados (DPO), se houver:</strong> não há encarregado designado.</p>
+<p><strong>Endereço / CNPJ:</strong> o responsável é pessoa física e não possui CNPJ. Não incluímos endereço residencial: o canal de contato é o e-mail informado acima.</p>
 <h3 style="margin:16px 0 6px">1. Quais dados coletamos e para quê</h3>
 <p>Coletamos apenas os dados necessários ao funcionamento do app. Não vendemos dados, não exibimos anúncios e não coletamos dados para publicidade.</p>
 <p><strong>Nome, e-mail e foto de perfil da conta Google</strong> — somente se você entrar com Google. Finalidade: identificar sua conta e sincronizar seus dados entre dispositivos. Base legal: execução do serviço (art. 7º, V) e consentimento (art. 7º, I).</p>
@@ -6275,33 +6270,33 @@ privacy: `
 <p><strong>Não compartilhamos seus dados com anunciantes, não vendemos dados e não os usamos para publicidade.</strong></p>
 <h3 style="margin:16px 0 6px">4. Onde seus dados ficam e como são protegidos</h3>
 <p>Os dados da conta ficam no Cloud Firestore (Google Cloud), com criptografia em trânsito (TLS/HTTPS) e criptografia em repouso gerenciada pelo Google. O acesso é restrito: somente você, com sua conta, acessa o seu próprio registro. O app é servido somente por HTTPS. A chave de acesso à IA (Gemini) fica somente no servidor e nunca é enviada ao seu navegador.</p>
-<p><strong>Limites que você deve conhecer (transparência):</strong> o app está em beta e sua segurança ainda está sendo reforçada. Não há, hoje, criptografia em nível de campo individual dentro do banco de dados, nem sistema de backup automático dos dados — [PREENCHER: informar aqui a rotina de backup quando ela existir (frequência e responsável). Até lá, este trecho deve permanecer, informando a limitação.] Recomendamos que você não registre no app informações que não queira ver associadas à sua conta.</p>
+<p><strong>Limites que você deve conhecer (transparência):</strong> o app está em beta e sua segurança ainda está sendo reforçada. Não há, hoje, criptografia em nível de campo individual dentro do banco de dados, nem sistema de backup automático dos dados — os backups são manuais e periódicos: dumps do banco de dados a cada duas semanas e antes de operações arriscadas, sob responsabilidade do responsável pelo app — o primeiro dump foi realizado em 10/12/2026. Recomendamos que você não registre no app informações que não queira ver associadas à sua conta.</p>
 <h3 style="margin:16px 0 6px">5. Por quanto tempo guardamos seus dados</h3>
-<p><strong>Dados da conta (logado com Google):</strong> enquanto sua conta estiver ativa e você usar o app. [PREENCHER: definir o prazo de retenção após a exclusão da conta ou após um período de inatividade — por exemplo, "excluídos em até 30 dias após o pedido de exclusão" — e o prazo de retenção dos feedbacks enviados.]</p>
+<p><strong>Dados da conta (logado com Google):</strong> enquanto sua conta estiver ativa e você usar o app. Os dados da conta são excluídos em até 30 dias após o pedido de exclusão. Os feedbacks enviados também são excluídos em até 30 dias após o pedido de exclusão.</p>
 <p><strong>Dados do modo anônimo:</strong> ficam somente no seu dispositivo, até você apagar os dados do navegador. Não guardamos cópia deles.</p>
 <p><strong>Dados de uso e análise (Vercel):</strong> retidos conforme as políticas da Vercel e do Google.</p>
 <p><strong>Dados enviados ao Gemini:</strong> retidos conforme os termos do Google.</p>
 <h3 style="margin:16px 0 6px">6. Como pedir a exclusão dos seus dados</h3>
 <p>Você pode pedir a exclusão dos seus dados a qualquer momento:</p>
-<p>1. Envie um e-mail para [PREENCHER: mesmo e-mail de contato do item 1] informando que deseja a exclusão dos seus dados do PACEMAKER e identificando sua conta (o e-mail da conta Google usada no app).</p>
-<p>2. [PREENCHER: descrever o procedimento interno — quem recebe, prazo de atendimento (sugerido: até 15 dias, conforme a LGPD) e como a exclusão é confirmada ao usuário.]</p>
+<p>1. Envie um e-mail para caiojosenovaes@gmail.com informando que deseja a exclusão dos seus dados do PACEMAKER e identificando sua conta (o e-mail da conta Google usada no app).</p>
+<p>2. O pedido é recebido pelo responsável pelo app (Caio Novaes) no e-mail de contato, atendido em até 15 dias, conforme a LGPD, e a exclusão é confirmada ao usuário por e-mail.</p>
 <p>3. A exclusão remove seus dados de perfil, treinos, histórico do Coach e feedbacks do Firestore. Dados do modo anônimo já estão somente no seu dispositivo: para apagá-los, limpe os dados do site no seu navegador. Para revogar o acesso ao Strava, desconecte também no Strava.</p>
 <h3 style="margin:16px 0 6px">7. Seus direitos (LGPD, Lei nº 13.709/2018)</h3>
 <p>Você, como titular dos dados, tem direito a: confirmar se tratamos dados seus e acessá-los; corrigir dados incompletos, inexatos ou desatualizados; solicitar a anonimização, o bloqueio ou a eliminação de dados desnecessários, excessivos ou tratados em desconformidade com a LGPD; solicitar a portabilidade dos seus dados a outro fornecedor, quando aplicável; revogar o consentimento a qualquer momento (por exemplo, desconectando o Strava ou deixando de usar o app); pedir informações sobre com quem compartilhamos seus dados; e peticionar à Autoridade Nacional de Proteção de Dados (ANPD) se entender que seus direitos não foram atendidos.</p>
-<p>Para exercer qualquer desses direitos, escreva para [PREENCHER: mesmo e-mail de contato do item 1]. Responderemos dentro do prazo legal (até 15 dias, conforme a LGPD).</p>
+<p>Para exercer qualquer desses direitos, escreva para caiojosenovaes@gmail.com. Responderemos dentro do prazo legal (até 15 dias, conforme a LGPD).</p>
 <h3 style="margin:16px 0 6px">8. Dados de menores de idade</h3>
 <p>O PACEMAKER não é destinado a menores de 18 anos.</p>
 <h3 style="margin:16px 0 6px">9. Alterações desta política</h3>
-<p>Podemos atualizar esta política quando o app mudar (por exemplo, ao adicionar uma nova integração ou forma de login). Quando houver mudança relevante, avisaremos [PREENCHER: como o usuário será avisado — por exemplo, "por aviso dentro do app" ou "por e-mail"]. A versão vigente será sempre a publicada nesta página.</p>
+<p>Podemos atualizar esta política quando o app mudar (por exemplo, ao adicionar uma nova integração ou forma de login). Quando houver mudança relevante, avisaremos por aviso dentro do app. A versão vigente será sempre a publicada nesta página.</p>
 <h3 style="margin:16px 0 6px">10. Contato</h3>
-<p>Para dúvidas, pedidos ou reclamações sobre privacidade, escreva para [PREENCHER: e-mail de contato do item 1]. Você também pode peticionar à ANPD (Autoridade Nacional de Proteção de Dados) pelos canais oficiais em gov.br/anpd.</p>
+<p>Para dúvidas, pedidos ou reclamações sobre privacidade, escreva para caiojosenovaes@gmail.com. Você também pode peticionar à ANPD (Autoridade Nacional de Proteção de Dados) pelos canais oficiais em gov.br/anpd.</p>
 `,
 terms: `
-<p><strong>Última atualização:</strong> [PREENCHER: data da publicação.]</p>
+<p><strong>Última atualização:</strong> 10/12/2026.</p>
 <h3 style="margin:16px 0 6px">1. O que é o PACEMAKER</h3>
 <p>O PACEMAKER é um aplicativo web de treino de corrida e musculação que oferece registro de treinos, planejamento semanal e um Coach de inteligência artificial que sugere planos e responde dúvidas sobre treino.</p>
 <p><strong>O app está em fase de beta fechado.</strong> Isso significa que ele ainda está em desenvolvimento e testes: funções podem mudar, ficar temporariamente indisponíveis ou apresentar erros. Ao usar o beta, você entende que está usando uma versão em evolução e que sua experiência e seus feedbacks ajudam a melhorar o produto.</p>
-<p>O app é disponibilizado por [PREENCHER: nome do responsável (mesmo da Política de Privacidade)].</p>
+<p>O app é disponibilizado por Caio Novaes.</p>
 <h3 style="margin:16px 0 6px">2. Quem pode usar</h3>
 <p>O uso é destinado a pessoas maiores de 18 anos. Você pode entrar com sua conta Google ou usar o modo anônimo, sem cadastro. No modo anônimo, seus dados ficam somente no seu dispositivo e não são sincronizados (veja a Política de Privacidade). Você é responsável por manter o acesso à sua conta Google e por não compartilhá-lo com terceiros.</p>
 <h3 style="margin:16px 0 6px">3. Caráter informativo dos planos de treino</h3>
@@ -6314,15 +6309,15 @@ terms: `
 <h3 style="margin:16px 0 6px">6. Disponibilidade — sem garantia</h3>
 <p>O PACEMAKER é oferecido "como está", sem garantias de qualquer tipo, incluindo, sem limitação, garantias de disponibilidade contínua, ausência de erros ou adequação a um fim específico. O serviço pode ficar indisponível temporariamente para manutenção, correção de erros ou por falhas de terceiros (Google Cloud, Firebase, Gemini, Strava, Vercel). <strong>Não garantimos a guarda dos seus dados:</strong> não há, hoje, backup automático do banco de dados (veja a Política de Privacidade). Recomendamos que você mantenha seus próprios registros dos treinos mais importantes. Não nos responsabilizamos por perdas, danos ou lesões decorrentes do uso do app ou da execução dos planos de treino sugeridos, na medida permitida pela lei aplicável.</p>
 <h3 style="margin:16px 0 6px">7. Propriedade intelectual</h3>
-<p>O PACEMAKER, seu código-fonte, nome, logotipo, interface e conteúdo próprio são de propriedade de [PREENCHER: nome do titular — pessoa ou empresa responsável pelo app] e estão protegidos pela legislação de propriedade intelectual. O código-fonte do app é público no repositório caiojoss/pacemaker no GitHub, sem licença declarada — isso não significa uso livre; os direitos permanecem com o titular. Os dados que você registra no app (seus treinos, seu perfil e suas conversas) continuam sendo seus. Ao usar o app, você nos autoriza a tratá-los somente para prestar o serviço, conforme a Política de Privacidade.</p>
+<p>O PACEMAKER, seu código-fonte, nome, logotipo, interface e conteúdo próprio são de propriedade de Caio Novaes e estão protegidos pela legislação de propriedade intelectual. O código-fonte do app é público no repositório caiojoss/pacemaker no GitHub, sem licença declarada — isso não significa uso livre; os direitos permanecem com o titular. Os dados que você registra no app (seus treinos, seu perfil e suas conversas) continuam sendo seus. Ao usar o app, você nos autoriza a tratá-los somente para prestar o serviço, conforme a Política de Privacidade.</p>
 <h3 style="margin:16px 0 6px">8. Contas e encerramento</h3>
-<p>Você pode parar de usar o app a qualquer momento. Para excluir seus dados, siga o procedimento da Política de Privacidade. Podemos suspender ou encerrar o acesso de um usuário que viole estes Termos ou use o serviço de forma a prejudicar outros usuários ou o funcionamento do app. Podemos encerrar o beta ou o serviço a qualquer momento, mediante aviso prévio razoável dentro do app. [PREENCHER: definir o prazo de aviso prévio — por exemplo, 30 dias — e o que acontece com os dados nesse caso.]</p>
+<p>Você pode parar de usar o app a qualquer momento. Para excluir seus dados, siga o procedimento da Política de Privacidade. Podemos suspender ou encerrar o acesso de um usuário que viole estes Termos ou use o serviço de forma a prejudicar outros usuários ou o funcionamento do app. Podemos encerrar o beta ou o serviço a qualquer momento, mediante aviso prévio de pelo menos 30 dias dentro do app. Nesse caso, você pode solicitar a exclusão dos seus dados, que serão excluídos em até 30 dias após o pedido, conforme a Política de Privacidade.</p>
 <h3 style="margin:16px 0 6px">9. Alterações destes Termos</h3>
-<p>Podemos atualizar estes Termos quando o app mudar. Quando houver mudança relevante, avisaremos [PREENCHER: como o usuário será avisado — mesmo canal informado na Política de Privacidade]. O uso continuado do app após a atualização significa que você concorda com os novos Termos. Se não concordar, interrompa o uso e solicite a exclusão dos seus dados.</p>
+<p>Podemos atualizar estes Termos quando o app mudar. Quando houver mudança relevante, avisaremos por aviso dentro do app. O uso continuado do app após a atualização significa que você concorda com os novos Termos. Se não concordar, interrompa o uso e solicite a exclusão dos seus dados.</p>
 <h3 style="margin:16px 0 6px">10. Lei aplicável e foro</h3>
-<p>Estes Termos são regidos pelas leis brasileiras, incluindo a Lei Geral de Proteção de Dados (Lei nº 13.709/2018) e o Código de Defesa do Consumidor, quando aplicável. Fica eleito o foro de [PREENCHER: cidade/UF do foro].</p>
+<p>Estes Termos são regidos pelas leis brasileiras, incluindo a Lei Geral de Proteção de Dados (Lei nº 13.709/2018) e o Código de Defesa do Consumidor, quando aplicável. Fica eleito o foro de Sorocaba/SP.</p>
 <h3 style="margin:16px 0 6px">11. Contato</h3>
-<p>Para dúvidas sobre estes Termos, escreva para [PREENCHER: e-mail de contato — mesmo da Política de Privacidade].</p>
+<p>Para dúvidas sobre estes Termos, escreva para caiojosenovaes@gmail.com.</p>
 `
 };
 
