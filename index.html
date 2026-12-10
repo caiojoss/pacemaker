@@ -5790,10 +5790,8 @@ async function sendToCoach(userText) {
     state.chatHistory.push(msg);
     if(state.chatHistory.length>60) state.chatHistory=state.chatHistory.slice(-60);
     save(); renderChatMsgs();
-    // Abre sozinho só na chegada da resposta e se o atleta ainda está no Coach.
-    if(plan && document.getElementById('sec-coach').classList.contains('active') && getCoachPlanSessions(plan).length) {
-      openStructuredCoachPlan(msg);
-    }
+    // O modal NÃO abre sozinho: a mensagem fica no chat com o botão
+    // "Revisar e salvar plano" e o modal só abre no clique do botão.
   } catch(e) {
     removeTypingIndicator();
     if(e.handled) {
