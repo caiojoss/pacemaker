@@ -140,3 +140,27 @@ test('extractCoachPlan: bloco sem fechamento ainda é lido', () => {
   assert.equal(hadBlock, true);
   assert.ok(parsed);
 });
+
+// ── Modal do plano: só abre no clique do botão ─────────────────────
+// O gatilho do modal (sendToCoach abrindo o modal na chegada da
+// resposta) não é executável neste harness sem DOM/Firebase, então o
+// teste é estrutural, sobre o código extraído VERBATIM de index.html:
+// garante que sendToCoach não abre o modal sozinho e que o caminho do
+// botão e o botão "Revisar e salvar plano" continuam existindo.
+const sendToCoachSrc = extract(/async function sendToCoach\(userText\) \{[\s\S]*?\n\}/, 'sendToCoach()');
+const openCoachPlanModalSrc = extract(/function openCoachPlanModal\(msgIdx\) \{[\s\S]*?\n\}/, 'openCoachPlanModal()');
+const renderChatMsgsSrc = extract(/function renderChatMsgs\(\) \{[\s\S]*?\n\}/, 'renderChatMsgs()');
+
+test('modal do plano: sendToCoach NÃO abre o modal sozinho após resposta com plano', () => {
+  assert.ok(!sendToCoachSrc.includes('openStructuredCoachPlan'), 'sendToCoach não deve chamar openStructuredCoachPlan');
+  assert.ok(!sendToCoachSrc.includes('openModal('), 'sendToCoach não deve abrir nenhum modal');
+});
+
+test('modal do plano: o botão continua abrindo o modal (openCoachPlanModal → openStructuredCoachPlan)', () => {
+  assert.ok(openCoachPlanModalSrc.includes('openStructuredCoachPlan(msg)'), 'o clique no botão deve abrir o plano estruturado');
+});
+
+test('modal do plano: o botão "Revisar e salvar plano" continua sendo renderizado na mensagem do Coach', () => {
+  assert.ok(renderChatMsgsSrc.includes('Revisar e salvar plano'), 'o botão deve existir');
+  assert.ok(renderChatMsgsSrc.includes('openCoachPlanModal(${idx})'), 'o botão deve chamar openCoachPlanModal');
+});
