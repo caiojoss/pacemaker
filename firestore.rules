@@ -13,6 +13,9 @@ service cloud.firestore {
     // PRINCÍPIO: negar tudo por padrão; liberar só o que o app realmente faz:
     //   - users/{uid}: dono lê/escreve o próprio documento (Google ou outro
     //     provedor NÃO anônimo — anônimos nunca sincronizam no app).
+    //   - usage/{uid}: contador diário do Coach — o proxy lê/escreve via
+    //     REST com o ID Token do usuário (anônimo incluso); o navegador
+    //     nunca acessa diretamente. Ver regra abaixo.
     //   - feedback: criação apenas, por qualquer usuário autenticado
     //     (anônimo incluso), com uid == UID da sessão.
     //   - config/*: nenhum acesso pelo cliente (o app não lê mais
@@ -54,6 +57,49 @@ service cloud.firestore {
     // ela precisa de regra própria — nada aqui a libera por acidente.
     match /users/{userId}/{subcollection}/{docId} {
       allow read, write: if false;
+    }
+
+    // ── usage/{userId}: contador diário do Coach (launch hardening) ─────
+    // Usado SOMENTE pelo proxy /api/gemini/generate (REST com o ID Token
+    // do usuário — sem segredo de servidor). Documento { day, count }:
+    // o proxy lê antes da chamada e grava depois de uma resposta válida.
+    // O app (navegador) nunca lê nem escreve aqui diretamente.
+    // Regras:
+    //   - só o dono (qualquer provedor, anônimo incluso — anônimos também
+    //     têm cota) lê/escreve o próprio doc;
+    //   - create só com count == 1 e day no formato YYYY-MM-DD;
+    //   - update só incrementando de 1 em 1 no mesmo dia, ou resetando
+    //     para 1 quando o dia avança (day novo > day antigo) — ninguém
+    //     consegue zerar a própria cota por baixo nem voltar o dia;
+    //   - delete negado.
+    // Limitação conhecida: o dono pode reescrever o próprio doc direto
+    // no Firestore (ex.: avançar o dia) e driblar o contador — o limite
+    // em memória do proxy e o App Check mitigam, mas a aplicação rígida
+    // exigiria Admin SDK.
+    match /usage/{userId} {
+      allow get: if request.auth != null
+        && request.auth.uid == userId;
+      allow create: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['day', 'count'])
+        && request.resource.data.day is string
+        && request.resource.data.day.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && request.resource.data.count is int
+        && request.resource.data.count == 1;
+      allow update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['day', 'count'])
+        && request.resource.data.day is string
+        && request.resource.data.day.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && request.resource.data.count is int
+        && request.resource.data.count >= 1
+        && (
+          (request.resource.data.day == resource.data.day
+            && request.resource.data.count == resource.data.count + 1)
+          || (request.resource.data.day > resource.data.day
+            && request.resource.data.count == 1)
+        );
+      allow delete: if false;
     }
 
     // ── feedback/{feedbackId}: criação apenas ───────────────────────────
@@ -134,4 +180,22 @@ service cloud.firestore {
 // 20. [DENY] Usuário Google (uid "U1") escreve em config/qualquer.
 // 21. [DENY] Usuário Google (uid "U1") lê users/U1/subqualquer/doc
 //             (subcoleção inexistente, negada explicitamente).
+// 22. [ALLOW] Usuário Google (uid "U1") lê usage/U1 (próprio contador).
+// 23. [ALLOW] Usuário anônimo (uid "A1") cria usage/A1 com
+//             { day: '2026-12-10', count: 1 }.
+// 24. [ALLOW] Usuário (uid "U1") atualiza usage/U1 de
+//             { day: '2026-12-10', count: 3 } para
+//             { day: '2026-12-10', count: 4 } (incremento de 1).
+// 25. [ALLOW] Usuário (uid "U1") atualiza usage/U1 de
+//             { day: '2026-12-10', count: 40 } para
+//             { day: '2026-12-11', count: 1 } (dia avançou, reset).
+// 26. [DENY] Usuário (uid "U1") atualiza usage/U1 de count 3 para
+//             count 1 no mesmo dia (zerar a cota por baixo).
+// 27. [DENY] Usuário (uid "U1") atualiza usage/U1 de count 3 para
+//             count 5 (pular incremento).
+// 28. [DENY] Usuário (uid "U1") cria usage/U1 com campo extra
+//             (ex.: { day, count, extra: 1 }).
+// 29. [DENY] Usuário (uid "U1") lê usage/U2 (contador de outro).
+// 30. [DENY] Usuário (uid "U1") apaga (delete) usage/U1.
+// 31. [DENY] Sem autenticação: ler usage/U1.
 // ===========================================================================
