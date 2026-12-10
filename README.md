@@ -71,8 +71,8 @@ O atleta nunca precisa se explicar duas vezes. O Pacemaker já conhece o caminho
 
 ### Infraestrutura e Experiência
 *   **Google Login & Multi-device:** Acesso seguro e sincronizado em qualquer dispositivo.
-*   **Firebase Sync & Firestore:** Sincronização em tempo real com **Persistência Offline**.
-*   **Remote AI Configuration:** Ajustes de inteligência via nuvem para evolução contínua sem interrupções.
+*   **Firebase Sync & Firestore:** Sincronização com o Firestore ao entrar com Google (dados anônimos ficam só no dispositivo) e **Persistência Offline**.
+*   **Coach IA via proxy serverless:** A chave do Gemini fica só no servidor (Vercel); o app nunca recebe a chave nem chama o Gemini direto. Rate limit de 50 mensagens/usuário/dia (persistido no Firestore) e App Check com reCAPTCHA v3.
 *   **Desktop Experience:** Interface otimizada para análise e planejamento em telas grandes.
 
 ---
@@ -82,7 +82,7 @@ O atleta nunca precisa se explicar duas vezes. O Pacemaker já conhece o caminho
 O Pacemaker combina tecnologias modernas com uma visão de produto modular e escalável:
 
 *   **Frontend:** Single Page Application (SPA) ágil e responsiva.
-*   **Backend/Data:** Ecossistema Firebase (Auth, Firestore, Remote Config).
+*   **Backend/Data:** Ecossistema Firebase (Auth anônima/Google, Firestore) + proxy serverless na Vercel (`api/gemini/generate.js`) com validação de token, App Check e rate limit persistente.
 *   **AI Engine:** Google Gemini API com motor de contexto proprietário.
 *   **Evolução:** Arquitetura preparada para crescimento contínuo da plataforma e expansão de funcionalidades.
 

@@ -1,0 +1,1 @@
+{"description":"PACEMAKER — treino de corrida e musculação (Coach IA via proxy serverless, Auth anônima).","engines":{"node":">=18"},"name":"pacemaker","private":true,"scripts":{"test":"node --test \"tests/*.test.js\""},"version":"1.0.0"}
