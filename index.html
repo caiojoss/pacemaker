@@ -46,8 +46,8 @@ import { getFirestore, doc, setDoc, getDoc, enableIndexedDbPersistence, deleteFi
 // Não causa nenhuma chamada de rede por si só — só é usado se _FB_FUNCTIONS_ENABLED=true abaixo.
 import { getFunctions, httpsCallable }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-functions.js';
-// Launch hardening: Firebase App Check (reCAPTCHA v3) — ver init abaixo.
-import { initializeAppCheck, ReCaptchaV3Provider, getToken as getAppCheckToken }
+// Launch hardening: Firebase App Check (reCAPTCHA Enterprise) — ver init abaixo.
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken as getAppCheckToken }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app-check.js';
 
 // Firebase config — replace with your project values from console.firebase.google.com
@@ -73,22 +73,25 @@ const fbApp  = initializeApp(FB_CONFIG);
 const fbAuth = getAuth(fbApp);
 const fbDb   = getFirestore(fbApp);
 
-// ── Firebase App Check (reCAPTCHA v3) — launch hardening ────────────────
-// A site key do reCAPTCHA v3 é PÚBLICA (vai no cliente por design — ela só
-// identifica o app, não é segredo). Criar em: Firebase Console → App Check
-// → registrar o app web → provedor reCAPTCHA v3, e colar a site key abaixo.
-// Enquanto estiver vazia, o App Check fica desligado e o proxy aceita
-// chamadas sem token (APP_CHECK_ENFORCE=false no Vercel). Depois de
-// configurar no console, o Caio ativa a exigência no Vercel
+// ── Firebase App Check (reCAPTCHA Enterprise / Fraud Defense) — launch hardening ──
+// A site key do reCAPTCHA Enterprise é PÚBLICA (vai no cliente por design —
+// ela só identifica o app, não é segredo). App registrado no Firebase
+// Console → App Check, provedor Fraud Defense (reCAPTCHA Enterprise),
+// threshold 0.3, TTL 1h, tier Essentials (10k avaliações/mês grátis, sem
+// billing). O reCAPTCHA clássico v3 foi descontinuado pelo Google para
+// novos registros — a chave v3 criada em 10/12/2026 ficou sem uso e NÃO
+// deve ser colada aqui. Enquanto a chave abaixo estiver vazia, o App Check
+// fica desligado e o proxy aceita chamadas sem token (APP_CHECK_ENFORCE
+// =false no Vercel). Depois do merge, o Caio ativa a exigência no Vercel
 // (APP_CHECK_ENFORCE=true) — passos em docs/app-check-setup.md.
 // Sem a chave (ou se a inicialização falhar), o app segue normalmente,
 // só sem token App Check — nunca quebra o Coach por causa disso.
-const RECAPTCHA_V3_SITE_KEY = '';
+const RECAPTCHA_ENTERPRISE_SITE_KEY = '6LeYckQuAAAAAE2K77urH-sS1i9TltWamZtZ8q7n';
 let fbAppCheck = null;
 try {
-  if (RECAPTCHA_V3_SITE_KEY) {
+  if (RECAPTCHA_ENTERPRISE_SITE_KEY) {
     fbAppCheck = initializeAppCheck(fbApp, {
-      provider: new ReCaptchaV3Provider(RECAPTCHA_V3_SITE_KEY),
+      provider: new ReCaptchaEnterpriseProvider(RECAPTCHA_ENTERPRISE_SITE_KEY),
       isTokenAutoRefreshEnabled: true,
     });
   }
@@ -5843,7 +5846,7 @@ async function callGeminiViaProxy({ systemPrompt, history, userText, model, temp
       err.handled = true; throw err;
     }
   }
-  // App Check (launch hardening): anexa o token reCAPTCHA v3, se o App
+  // App Check (launch hardening): anexa o token reCAPTCHA Enterprise, se o App
   // Check estiver inicializado. Falha ao obter o token não bloqueia a
   // chamada — o proxy decide (enforcement gradual por APP_CHECK_ENFORCE).
   const appCheckHeaders = {};
