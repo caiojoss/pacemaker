@@ -22,7 +22,8 @@
 //       sem chave). O script detecta o arquivo de credenciais padrão.
 //
 // Uso:
-//   npm install --no-save firebase-admin   # só na máquina do dump
+//   npm install --no-save firebase-admin@13   # só na máquina do dump
+//       (padrão seguro; v14+ também funciona — ver normalizeAdminNamespace)
 //   node scripts/firestore-dump.js --key ./chave.json
 //   node scripts/firestore-dump.js                    # via ADC
 //   node scripts/firestore-dump.js --out ./backups --collections users,feedback
@@ -122,19 +123,64 @@ function hasAdcCredentials() {
   }
 }
 
-// Inicializa o Admin SDK. Retorna o objeto `db` (Firestore). Recusa
-// rodar sem credencial, com mensagem clara sobre como obtê-la.
-function initDb(options) {
-  let admin;
+// ── Compatibilidade firebase-admin v13/v14 ────────────────────────────
+// A v13 devolve, no require(), o namespace clássico: admin.credential
+// ({ cert, applicationDefault }) e admin.firestore().
+// A v14 mudou o namespace: o require() devolve um objeto "achatado",
+// sem `credential` nem `firestore` — as credenciais estão em
+// admin.applicationDefault / admin.cert e o Firestore em
+// require('firebase-admin/firestore').getFirestore().
+// (Na v13 existe um `admin.default`, mas ele é o próprio namespace —
+// não é por ele que se detecta a v14.)
+// A detecção abaixo é por capacidade, não por número de versão, e
+// normaliza tudo para a forma clássica (v13), que é a que initDb usa.
+function normalizeAdminNamespace(raw, firestoreLibOverride) {
+  if (raw && raw.credential && typeof raw.firestore === 'function') {
+    return raw; // v13 (ou anterior): namespace clássico, nada a fazer.
+  }
+  if (raw && typeof raw.applicationDefault === 'function' && typeof raw.cert === 'function') {
+    // v14+: reconstrói a forma clássica sobre o namespace achatado.
+    // O 2º parâmetro só existe para os testes injetarem o submódulo.
+    const firestoreLib = firestoreLibOverride || require('firebase-admin/firestore');
+    const firestoreFn = () => firestoreLib.getFirestore();
+    firestoreFn.Timestamp = firestoreLib.Timestamp;
+    firestoreFn.GeoPoint = firestoreLib.GeoPoint;
+    if (firestoreLib.Bytes) firestoreFn.Bytes = firestoreLib.Bytes;
+    return {
+      initializeApp: raw.initializeApp.bind(raw),
+      credential: {
+        cert: raw.cert.bind(raw),
+        applicationDefault: raw.applicationDefault.bind(raw),
+      },
+      firestore: firestoreFn,
+    };
+  }
+  throw new Error(
+    'Versão do firebase-admin não reconhecida (esperado v13 ou v14). ' +
+    'Instale uma versão conhecida: npm install --no-save firebase-admin@13'
+  );
+}
+
+// Carrega o firebase-admin (qualquer versão suportada) ou explica como
+// instalá-lo. Só é chamado quando uma credencial é realmente necessária.
+function loadAdmin() {
+  let raw;
   try {
-    admin = require('firebase-admin');
+    raw = require('firebase-admin');
   } catch {
     throw new Error(
-      'firebase-admin não está instalado. Rode na máquina do dump:\n' +
-      '  npm install --no-save firebase-admin\n' +
+      'firebase-admin não está instalado. Rode na máquina do backup:\n' +
+      '  npm install --no-save firebase-admin@13\n' +
       '(com --no-save para não alterar o package.json do app)'
     );
   }
+  return normalizeAdminNamespace(raw);
+}
+
+// Inicializa o Admin SDK. Retorna o objeto `db` (Firestore). Recusa
+// rodar sem credencial, com mensagem clara sobre como obtê-la.
+function initDb(options) {
+  const admin = loadAdmin();
   if (options.key) {
     const keyPath = path.resolve(options.key);
     if (!fs.existsSync(keyPath)) {
@@ -310,6 +356,8 @@ module.exports = {
   parseArgs,
   printHelp,
   hasAdcCredentials,
+  normalizeAdminNamespace,
+  loadAdmin,
   serializeValue,
   dumpCollectionRefs,
   countDocuments,

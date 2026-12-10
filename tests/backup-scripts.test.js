@@ -10,7 +10,8 @@
 // dos documentos, dry-run do restore (valida sem escrever), apply com
 // --confirm (merge, desserialização, lotes), recusa de --apply sem
 // --confirm e rejeição de dumps inválidos (formato, versão, projeto,
-// marcador desconhecido, documento sem id).
+// marcador desconhecido, documento sem id), normalização do namespace
+// do firebase-admin v13/v14 e fallback de bytes para Buffer.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -374,4 +375,47 @@ test('restore: parseArgs exige --file e entende --apply/--confirm', () => {
   assert.equal(opts.apply, true);
   assert.equal(opts.confirm, true);
   assert.equal(restoreScript.parseArgs(['--help']).help, true);
+});
+
+test('admin: normalizeAdminNamespace passa a v13 sem tocar', () => {
+  const fakeV13 = {
+    credential: { cert: () => 'cert', applicationDefault: () => 'adc' },
+    firestore: () => 'db',
+    initializeApp: () => {},
+  };
+  assert.equal(dumpScript.normalizeAdminNamespace(fakeV13), fakeV13);
+});
+
+test('admin: normalizeAdminNamespace reconstrói a forma clássica na v14', () => {
+  const fakeDb = { marker: 'db' };
+  const fakeV14 = {
+    initializeApp() {},
+    applicationDefault: () => ({ kind: 'adc' }),
+    cert: () => ({ kind: 'cert' }),
+  };
+  const fakeFirestoreLib = {
+    getFirestore: () => fakeDb,
+    Timestamp: FakeTimestamp,
+    GeoPoint: FakeGeoPoint,
+    Bytes: FakeBytes,
+  };
+  const admin = dumpScript.normalizeAdminNamespace(fakeV14, fakeFirestoreLib);
+  assert.equal(admin.credential.applicationDefault().kind, 'adc');
+  assert.equal(admin.credential.cert().kind, 'cert');
+  assert.equal(admin.firestore(), fakeDb);
+  assert.equal(admin.firestore.Timestamp, FakeTimestamp);
+  assert.equal(admin.firestore.GeoPoint, FakeGeoPoint);
+  assert.equal(admin.firestore.Bytes, FakeBytes);
+});
+
+test('admin: normalizeAdminNamespace rejeita namespace desconhecido', () => {
+  assert.throws(() => dumpScript.normalizeAdminNamespace({}), /não reconhecida/);
+  assert.throws(() => dumpScript.normalizeAdminNamespace(null), /não reconhecida/);
+});
+
+test('restore: bytes sem firestore.Bytes vira Buffer', () => {
+  const noBytes = { firestore: { Timestamp: FakeTimestamp, GeoPoint: FakeGeoPoint } };
+  const out = restoreScript.deserializeValue({ __type: 'bytes', base64: 'aGk=' }, noBytes, () => {});
+  assert.ok(Buffer.isBuffer(out));
+  assert.equal(out.toString(), 'hi');
 });

@@ -228,7 +228,12 @@ function deserializeValue(value, adminLib, resolveRef) {
       if (typeof resolveRef !== 'function') throw new Error('Sem resolvedor de referências para restaurar DocumentReference.');
       return resolveRef(value.path);
     }
-    if (value.__type === 'bytes') return firestore.Bytes.fromBase64String(value.base64);
+    if (value.__type === 'bytes') {
+      // Bytes não existe no namespace do firebase-admin (v13 e v14);
+      // o cliente Firestore aceita Buffer no lugar.
+      if (firestore.Bytes) return firestore.Bytes.fromBase64String(value.base64);
+      return Buffer.from(value.base64, 'base64');
+    }
   }
   if (isPlainObject(value)) {
     const out = {};
@@ -239,16 +244,10 @@ function deserializeValue(value, adminLib, resolveRef) {
 }
 
 // Inicializa o Admin SDK (mesma regra do dump). Só é chamado com --apply.
+// Reusa loadAdmin() do dump, que normaliza firebase-admin v13/v14.
 function initDb(options) {
-  let admin;
-  try {
-    admin = require('firebase-admin');
-  } catch {
-    throw new Error(
-      'firebase-admin não está instalado. Rode na máquina do restore:\n' +
-      '  npm install --no-save firebase-admin'
-    );
-  }
+  const dump = require('./firestore-dump.js');
+  const admin = dump.loadAdmin();
   if (options.key) {
     const keyPath = path.resolve(options.key);
     if (!fs.existsSync(keyPath)) throw new Error(`Arquivo de chave não encontrado: ${keyPath}`);
@@ -257,7 +256,6 @@ function initDb(options) {
       projectId: options.projectId,
     });
   } else {
-    const dump = require('./firestore-dump.js');
     if (!dump.hasAdcCredentials()) {
       throw new Error(
         'Nenhuma credencial encontrada. Use --key <arquivo.json> ou rode\n' +

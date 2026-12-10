@@ -8,10 +8,14 @@ decisão sobre o Blaze em `docs/backup-firestore.md`.
 ## Instalação (só na máquina que roda o backup)
 
 ```bash
-npm install --no-save firebase-admin
+npm install --no-save firebase-admin@13
 ```
 
 Com `--no-save` para não alterar o `package.json` do app. Node >= 18.
+
+A versão **13 é o padrão seguro**. A **v14 também funciona** (os scripts
+normalizam o namespace, que mudou na v14 — ver `normalizeAdminNamespace`
+em `scripts/firestore-dump.js`), mas se quiser zero surpresa, fique na 13.
 
 ## Credenciais (uma das duas)
 
@@ -24,6 +28,21 @@ Com `--no-save` para não alterar o `package.json` do app. Node >= 18.
    usuário já vale como ADC e nenhuma chave é necessária.
 
 Sem nenhuma das duas, os scripts recusam rodar e explicam o motivo.
+
+### Peculiaridades do ADC no Cloud Shell
+
+- **Tela de consentimento do `gcloud auth application-default login`:**
+  marque as caixas de **dados do Google Cloud** e **Cloud SQL** (além das
+  demais que aparecerem). Sem elas, o fluxo concede só os escopos
+  `email`/`openid` e a autenticação falha depois.
+- **Arquivo ADC fora do lugar padrão:** se o arquivo
+  `application_default_credentials.json` for salvo num diretório
+  diferente do padrão (`~/.config/gcloud/`, por exemplo `/tmp`), aponte
+  o caminho na sessão antes de rodar o dump:
+  ```bash
+  export GOOGLE_APPLICATION_CREDENTIALS=/tmp/application_default_credentials.json
+  ```
+  O script também respeita essa variável.
 
 ## Dump (backup)
 
