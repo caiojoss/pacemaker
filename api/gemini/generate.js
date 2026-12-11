@@ -82,6 +82,11 @@
 //
 // Response (200):
 //   { "reply": "<texto gerado>", "model": "<modelo usado>", "usage": {...} }
+//   A reply sai aparada (trim) e com teto de tamanho (capReply abaixo):
+//   maxOutputTokens limita tokens, não chars — 8.192 tokens podem virar
+//   dezenas de milhares de chars no chat/Firestore. Teto normal de
+//   8.000 chars; bloco <plano> completo fechando dentro do teto
+//   estendido de 16.000 nunca é amputado (ver capReply).
 //
 // Limites (env, com defaults):
 //   GEMINI_USER_DAILY_LIMIT   — chamadas por usuário por dia (default 50)
@@ -109,6 +114,65 @@ const MAX_SYSTEM_PROMPT = 8000;
 const MAX_HISTORY_MESSAGES = 30;
 const MAX_MESSAGE_CHARS = 4000;
 const MAX_USER_TEXT = 4000;
+
+// ── Teto da reply (além de maxOutputTokens) ─────────────────────────────
+// 8.000 chars é generoso para uma resposta de chat (~1.300 palavras) e
+// também cobre as chamadas internas do Coach Memory (resumo/fatos, com
+// maxOutputTokens bem menores) sem truncar o JSON delas. O teto
+// estendido existe só para o bloco <plano>: um plano válido tem ~1–1,5k
+// chars de JSON, mas pode vir depois de uma explicação longa — amputar
+// o bloco no teto normal destruiria um plano bom (o front mostraria
+// "não consegui montar o plano"). Regras de capReply():
+//   1. trim sempre; até 8.000 chars, intacta.
+//   2. Com <plano> (fechado, ou sem fechamento até o fim — o front lê os
+//      dois) terminando dentro de 16.000: se a reply inteira cabe no
+//      teto estendido, NÃO trunca; se passa dele, corta logo após o
+//      bloco, preservando-o completo (o excedente é prosa pós-plano).
+//   3. Bloco terminando além de 16.000 (gigante — plano de 7 dias não
+//      chega perto disso, então não é um plano válido plausível): nunca
+//      entrega bloco cortado no meio; mantém só o texto antes dele,
+//      truncado no teto normal. Se não há texto antes, retorna '' e o
+//      handler responde 502 UPSTREAM_INVALID (erro claro, sem cota).
+//   4. Sem bloco: trunca em 8.000.
+// Toda truncagem leva o marcador visível de corte — nunca fingir que a
+// resposta terminou onde foi cortada.
+const MAX_REPLY_CHARS = 8000;
+const MAX_REPLY_CHARS_WITH_PLAN = 16000;
+const REPLY_TRUNCATION_MARKER = '\n\n[…resposta truncada]';
+
+function truncateWithMarker(text, maxChars) {
+  const trimmed = text.trimEnd();
+  if (trimmed.length + REPLY_TRUNCATION_MARKER.length <= maxChars) {
+    return trimmed + REPLY_TRUNCATION_MARKER;
+  }
+  let cut = trimmed.slice(0, maxChars - REPLY_TRUNCATION_MARKER.length).trimEnd();
+  // Não deixar metade de um par surrogate (emoji) no corte.
+  const last = cut.charCodeAt(cut.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
+  return cut + REPLY_TRUNCATION_MARKER;
+}
+
+function capReply(raw) {
+  const reply = String(raw || '').trim();
+  if (reply.length <= MAX_REPLY_CHARS) return reply;
+
+  const planStart = reply.search(/<plano>/i);
+  if (planStart !== -1) {
+    const closed = /<plano>[\s\S]*?<\/plano>/i.exec(reply);
+    // Sem fechamento, o bloco vai até o fim (extractCoachPlan no front
+    // lê assim também) — planEnd é o fim da reply.
+    const planEnd = closed ? closed.index + closed[0].length : reply.length;
+    if (planEnd <= MAX_REPLY_CHARS_WITH_PLAN) {
+      if (reply.length <= MAX_REPLY_CHARS_WITH_PLAN) return reply;
+      return reply.slice(0, planEnd) + REPLY_TRUNCATION_MARKER;
+    }
+    const preamble = reply.slice(0, planStart).trim();
+    if (!preamble) return '';
+    return truncateWithMarker(preamble, MAX_REPLY_CHARS);
+  }
+
+  return truncateWithMarker(reply, MAX_REPLY_CHARS);
+}
 
 // ── CORS: allowlist explícita (launch hardening) ─────────────────────────
 // Produção + previews do projeto + localhost (dev). Previews da Vercel têm
@@ -533,13 +597,13 @@ module.exports = async function handler(req, res) {
   }
 
   // Filtro explícito de saída: só o texto gerado e o uso — a mesma extração
-  // que o frontend já fazia em callGeminiDirect. O trim evita devolver
-  // espaços em branco no início/fim da resposta.
-  const reply = (data.candidates?.[0]?.content?.parts || [])
+  // que o frontend já fazia em callGeminiDirect. capReply faz o trim e
+  // aplica o teto de tamanho preservando bloco <plano> completo (ver as
+  // regras junto às constantes MAX_REPLY_CHARS).
+  const reply = capReply((data.candidates?.[0]?.content?.parts || [])
     .filter((p) => !p.thought)
     .map((p) => p.text || '')
-    .join('')
-    .trim();
+    .join(''));
 
   if (!reply) {
     res.status(502).json({ code: 'UPSTREAM_INVALID', message: 'O Coach não retornou uma resposta. Tente novamente.' });
@@ -560,5 +624,9 @@ module.exports = async function handler(req, res) {
   });
 };
 
-// Exposto só para os testes (janela diária em America/Sao_Paulo).
+// Exposto só para os testes (janela diária em America/Sao_Paulo e o
+// teto/trim da reply).
 module.exports.todayKey = todayKey;
+module.exports.capReply = capReply;
+module.exports.MAX_REPLY_CHARS = MAX_REPLY_CHARS;
+module.exports.MAX_REPLY_CHARS_WITH_PLAN = MAX_REPLY_CHARS_WITH_PLAN;
