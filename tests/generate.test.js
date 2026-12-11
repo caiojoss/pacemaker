@@ -506,3 +506,123 @@ test('finishReason SAFETY com texto parcial → 422 e parcial não é entregue',
   assert.ok(!JSON.stringify(res.body).includes('texto parcial barrado'));
   assert.equal(usageDocs.get(uid), undefined);
 });
+
+// ── Trim + teto da reply (capReply) ─────────────────────────────────────
+// maxOutputTokens limita tokens, não chars. Teto normal 8.000; bloco
+// <plano> completo fechando dentro do teto estendido (16.000) nunca é
+// amputado; bloco gigante além do estendido nunca é entregue cortado.
+const { capReply, MAX_REPLY_CHARS, MAX_REPLY_CHARS_WITH_PLAN } = handler;
+const MARKER = '\n\n[…resposta truncada]';
+const PLAN_JSON = JSON.stringify({
+  semana: '2026-12-14',
+  dias: [{ data: '2026-12-14', tipo: 'z2', km: 6, forca: false }],
+});
+const PLAN_BLOCK = `<plano>${PLAN_JSON}</plano>`;
+
+test('capReply: trim e reply curta intacta; só espaços → vazio', () => {
+  assert.equal(MAX_REPLY_CHARS, 8000);
+  assert.equal(MAX_REPLY_CHARS_WITH_PLAN, 16000);
+  assert.equal(capReply('  Olá, Coach! \n'), 'Olá, Coach!');
+  assert.equal(capReply('   \n\t '), '');
+  assert.equal(capReply(''), '');
+  assert.equal(capReply(undefined), '');
+  // Exatamente no teto: intacta, sem marcador.
+  const exact = 'a'.repeat(MAX_REPLY_CHARS);
+  assert.equal(capReply(exact), exact);
+});
+
+test('capReply: sem <plano>, trunca no teto com marcador visível', () => {
+  const out = capReply(`  ${'a'.repeat(MAX_REPLY_CHARS + 5000)}  `);
+  assert.ok(out.length <= MAX_REPLY_CHARS, `len ${out.length} acima do teto`);
+  assert.ok(out.startsWith('a'), 'trim do início mantido');
+  assert.ok(out.endsWith(MARKER), 'corte sinalizado, não disfarçado');
+});
+
+test('capReply: <plano> fechado dentro do teto estendido → não trunca', () => {
+  // Explicação longa (> teto normal) + plano + fecho, tudo dentro do
+  // estendido: a reply inteira volta intacta, plano válido preservado.
+  const reply = `${'explicação '.repeat(800)}\n${PLAN_BLOCK}\nBons treinos!`;
+  assert.ok(reply.length > MAX_REPLY_CHARS && reply.length <= MAX_REPLY_CHARS_WITH_PLAN);
+  assert.equal(capReply(reply), reply);
+});
+
+test('capReply: total além do estendido corta após o bloco, plano completo', () => {
+  const reply = `${'a'.repeat(9000)}\n${PLAN_BLOCK}\n${'prosa pós-plano '.repeat(1000)}`;
+  assert.ok(reply.length > MAX_REPLY_CHARS_WITH_PLAN);
+  const out = capReply(reply);
+  assert.ok(out.includes(PLAN_BLOCK), 'bloco <plano> completo preservado');
+  assert.ok(!out.includes('prosa pós-plano'), 'excedente após o bloco é cortado');
+  assert.ok(out.endsWith(MARKER));
+  // O JSON do plano continua parseável (é o que o front extrai).
+  const m = out.match(/<plano>([\s\S]*?)<\/plano>/i);
+  assert.deepEqual(JSON.parse(m[1]), JSON.parse(PLAN_JSON));
+});
+
+test('capReply: <plano> sem fechamento dentro do estendido → não trunca', () => {
+  // extractCoachPlan lê bloco sem fechamento até o fim; preservar aqui
+  // mantém esse caminho funcionando para plano válido.
+  const reply = `${'a'.repeat(9000)}\n<plano>${PLAN_JSON}`;
+  assert.ok(reply.length <= MAX_REPLY_CHARS_WITH_PLAN);
+  assert.equal(capReply(reply), reply);
+});
+
+test('capReply: bloco gigante além do estendido nunca sai cortado no meio', () => {
+  const hugeBlock = `<plano>${'x'.repeat(MAX_REPLY_CHARS_WITH_PLAN + 1000)}</plano>`;
+  // Com texto antes: fica só o texto (truncado no teto normal) + marcador.
+  const out = capReply(`Segue o plano:\n${hugeBlock}`);
+  assert.ok(!out.includes('<plano>'), 'nenhum bloco parcial é entregue');
+  assert.ok(out.startsWith('Segue o plano:'));
+  assert.ok(out.endsWith(MARKER));
+  assert.ok(out.length <= MAX_REPLY_CHARS);
+  // Sem texto antes: vazio → handler responde 502 UPSTREAM_INVALID.
+  assert.equal(capReply(hugeBlock), '');
+  // Idem para bloco sem fechamento que estoura o estendido.
+  const unclosed = capReply(`Texto.\n<plano>${'x'.repeat(MAX_REPLY_CHARS_WITH_PLAN + 1000)}`);
+  assert.ok(!unclosed.includes('<plano>'));
+  assert.ok(unclosed.endsWith(MARKER));
+});
+
+test('handler: reply gigante do Gemini sai aparada e dentro do teto', async () => {
+  const { stubFetch } = createStubFetch();
+  global.fetch = withGemini(stubFetch, {
+    candidates: [{ content: { parts: [{ text: `  ${'a'.repeat(20000)}  ` }] }, finishReason: 'STOP' }],
+    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+  });
+  setupEnv();
+  const res = makeRes();
+  await handler(makeReq({ uid: 'cap-user-1' }), res);
+  assert.equal(res.statusCode, 200);
+  assert.ok(res.body.reply.length <= MAX_REPLY_CHARS);
+  assert.ok(res.body.reply.endsWith(MARKER));
+});
+
+test('handler: plano válido após explicação longa não é amputado', async () => {
+  const { stubFetch } = createStubFetch();
+  const reply = `${'explicação '.repeat(800)}\n${PLAN_BLOCK}\nBons treinos!`;
+  global.fetch = withGemini(stubFetch, {
+    candidates: [{ content: { parts: [{ text: reply }] }, finishReason: 'STOP' }],
+    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+  });
+  setupEnv();
+  const res = makeRes();
+  await handler(makeReq({ uid: 'cap-user-2' }), res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.reply, reply);
+});
+
+test('handler: só bloco <plano> gigante → 502 UPSTREAM_INVALID sem cota', async () => {
+  const { stubFetch, usageDocs } = createStubFetch();
+  global.fetch = withGemini(stubFetch, {
+    candidates: [{
+      content: { parts: [{ text: `<plano>${'x'.repeat(MAX_REPLY_CHARS_WITH_PLAN + 1000)}</plano>` }] },
+      finishReason: 'STOP',
+    }],
+    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+  });
+  setupEnv();
+  const res = makeRes();
+  await handler(makeReq({ uid: 'cap-user-3' }), res);
+  assert.equal(res.statusCode, 502);
+  assert.equal(res.body.code, 'UPSTREAM_INVALID');
+  assert.equal(usageDocs.get('cap-user-3'), undefined);
+});
