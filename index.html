@@ -8588,9 +8588,9 @@ drawerOverlay.querySelector('.drawer').addEventListener('touchend',e=>{
   <div class="ob-steps">
     <!-- STEP 0: Welcome -->
     <div class="ob-step active" data-step="0">
-      <div class="ob-eyebrow">Pacemaker v0.9</div>
+      <div class="ob-eyebrow">PACEMAKER · BETA</div>
       <div class="ob-title">Pronto para<br>correr mais<br>inteligente?</div>
-      <div class="ob-sub">Em 2 minutos montamos seu plano personalizado. Sem complicação.</div>
+      <div class="ob-sub">Em 2 minutos montamos sua semana de corrida e musculação, respeitando sua rotina e seu objetivo. Sem complicação.</div>
       <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px">
         <div style="display:flex;align-items:center;gap:12px;padding:12px;background:var(--surface2);border-radius:var(--r-sm)">
           <span style="font-size:20px">🎯</span>
@@ -8609,8 +8609,8 @@ drawerOverlay.querySelector('.drawer').addEventListener('touchend',e=>{
         <div style="display:flex;align-items:center;gap:12px;padding:12px;background:var(--surface2);border-radius:var(--r-sm)">
           <span style="font-size:20px">📊</span>
           <div>
-            <div style="font-size:12px;font-weight:700;margin-bottom:2px">Sincronizado em todos os dispositivos</div>
-            <div style="font-family:var(--mono);font-size:10px;color:var(--text3)">Via Google Account — sempre salvo</div>
+            <div style="font-size:12px;font-weight:700;margin-bottom:2px">Comece sem conta</div>
+            <div style="font-family:var(--mono);font-size:10px;color:var(--text3)">Dados no dispositivo · entre com Google para sincronizar</div>
           </div>
         </div>
       </div>
@@ -8762,7 +8762,7 @@ drawerOverlay.querySelector('.drawer').addEventListener('touchend',e=>{
   </div>
 
   <div class="ob-footer">
-    <button class="ob-btn-primary" id="ob-btn-next" onclick="obNext()">Começar →</button>
+    <button class="ob-btn-primary" id="ob-btn-next" onclick="obNext()">Montar meu plano →</button>
     <!-- v1.0: opção secundária, visível só no Step 0 (controlado em renderObStep) —
          permite pular o wizard inteiro fazendo login numa conta que já existe. -->
     <button class="ob-btn-back" id="ob-btn-login-existing" onclick="obLoginExisting()">Já tenho uma conta → Fazer login</button>
@@ -8914,7 +8914,7 @@ function renderObStep(step) {
   }
 
   if(step === 0) {
-    nextBtn.textContent = 'Começar →';
+    nextBtn.textContent = 'Montar meu plano →';
     backBtn.style.display = 'none';
     counter.textContent = '';
   } else if(step === OB_TOTAL_STEPS - 1) {
