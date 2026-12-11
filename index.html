@@ -5920,6 +5920,8 @@ async function callGeminiViaProxy({ systemPrompt, history, userText, model, temp
     friendly = '⚠️ Serviço de verificação indisponível no momento. Tente novamente em instantes.';
   } else if(res.status === 503 && code === 'AUTH_PROVIDER_UNAVAILABLE') {
     friendly = '⚠️ Serviço de autenticação indisponível no momento. Tente novamente em instantes.';
+  } else if(res.status === 422 && code === 'SAFETY_BLOCKED') {
+    friendly = '⚠️ O Coach não pôde responder a essa mensagem por segurança. Tente reformular a pergunta.';
   } else if(res.status === 429) {
     friendly = `⚠️ ${msg}`;
   } else if(res.status === 502 || /overloaded|high demand|unavailable|try again later/i.test(msg)) {
