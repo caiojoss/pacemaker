@@ -381,3 +381,80 @@ test('OPTIONS → 204 com headers CORS da allowlist', async () => {
   assert.equal(res.headers['access-control-allow-origin'], 'https://pacemaker-hazel.vercel.app');
   assert.ok((res.headers['access-control-allow-headers'] || '').includes('X-Firebase-AppCheck'));
 });
+
+// ── Safety settings / SAFETY_BLOCKED ─────────────────────────────────────
+// Envolve o stub padrão só para a chamada ao Gemini: captura o corpo
+// enviado e devolve a resposta canned informada. O resto (certs, JWKS,
+// Firestore) continua no harness original.
+function withGemini(stubFetch, geminiResponse, captured = {}) {
+  return async (url, options = {}) => {
+    if (String(url).startsWith(GEMINI_URL_PREFIX)) {
+      captured.body = JSON.parse(options.body);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'public, max-age=3600' },
+        json: async () => geminiResponse,
+      };
+    }
+    return stubFetch(url, options);
+  };
+}
+
+test('safetySettings enviados sem BLOCK_NONE, thresholds por categoria', async () => {
+  const { stubFetch } = createStubFetch();
+  const captured = {};
+  global.fetch = withGemini(stubFetch, {
+    candidates: [{ content: { parts: [{ text: 'Bora treinar!' }] }, finishReason: 'STOP' }],
+    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+  }, captured);
+  setupEnv();
+  const res = makeRes();
+  await handler(makeReq({ uid: 'safety-user-1' }), res);
+  assert.equal(res.statusCode, 200);
+  const settings = captured.body.safetySettings;
+  assert.ok(Array.isArray(settings), 'safetySettings deve ir no corpo');
+  assert.ok(settings.every((s) => s.threshold !== 'BLOCK_NONE'),
+    'nenhuma categoria pode ficar em BLOCK_NONE');
+  assert.deepEqual(Object.fromEntries(settings.map((s) => [s.category, s.threshold])), {
+    HARM_CATEGORY_HARASSMENT: 'BLOCK_ONLY_HIGH',
+    HARM_CATEGORY_HATE_SPEECH: 'BLOCK_MEDIUM_AND_ABOVE',
+    HARM_CATEGORY_SEXUALLY_EXPLICIT: 'BLOCK_MEDIUM_AND_ABOVE',
+    HARM_CATEGORY_DANGEROUS_CONTENT: 'BLOCK_ONLY_HIGH',
+  });
+});
+
+test('prompt bloqueado (promptFeedback) → 422 SAFETY_BLOCKED sem consumir cota', async () => {
+  const { stubFetch, usageDocs } = createStubFetch();
+  global.fetch = withGemini(stubFetch, {
+    promptFeedback: { blockReason: 'SAFETY' },
+  });
+  setupEnv();
+  const uid = 'safety-user-2';
+  const res = makeRes();
+  await handler(makeReq({ uid }), res);
+  assert.equal(res.statusCode, 422);
+  assert.equal(res.body.code, 'SAFETY_BLOCKED');
+  // Cota persistente não consumida: nenhum doc de usage criado/incrementado.
+  assert.equal(usageDocs.get(uid), undefined);
+});
+
+test('finishReason SAFETY com texto parcial → 422 e parcial não é entregue', async () => {
+  const { stubFetch, usageDocs } = createStubFetch();
+  global.fetch = withGemini(stubFetch, {
+    candidates: [{
+      content: { parts: [{ text: 'texto parcial barrado' }] },
+      finishReason: 'SAFETY',
+    }],
+    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+  });
+  setupEnv();
+  const uid = 'safety-user-3';
+  const res = makeRes();
+  await handler(makeReq({ uid }), res);
+  assert.equal(res.statusCode, 422);
+  assert.equal(res.body.code, 'SAFETY_BLOCKED');
+  assert.equal(res.body.reply, undefined);
+  assert.ok(!JSON.stringify(res.body).includes('texto parcial barrado'));
+  assert.equal(usageDocs.get(uid), undefined);
+});

@@ -688,11 +688,23 @@ module.exports = async function handler(req, res) {
       topP: 0.9,
       thinkingConfig: { thinkingBudget: 0 },
     },
+    // Safety settings calibradas para um Coach de treino (antes era
+    // BLOCK_NONE em tudo — qualquer sessão, inclusive anônima, podia gerar
+    // conteúdo abusivo com a chave/cota do admin):
+    // - HARASSMENT e DANGEROUS_CONTENT só em HIGH: linguagem motivacional
+    //   dura ("sem desculpas") e coaching de esforço extremo, risco de
+    //   lesão e suplementação não podem cair em falso positivo; HIGH ainda
+    //   barra assédio grave e instruções de dano grave.
+    // - HATE_SPEECH e SEXUALLY_EXPLICIT em MEDIUM: sem contexto legítimo
+    //   de treino (anatomia/fisiologia não é conteúdo sexualmente
+    //   explícito, então MEDIUM não deve barrar conversa de saúde/corpo).
+    // Resposta bloqueada vira erro visível SAFETY_BLOCKED (ver abaixo),
+    // nunca mock silencioso, e não consome cota do usuário.
     safetySettings: [
-      { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
+      { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_ONLY_HIGH' },
+      { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_ONLY_HIGH' },
     ],
   };
 
@@ -730,6 +742,23 @@ module.exports = async function handler(req, res) {
         status === 429
           ? 'O Coach está sobrecarregado no momento. Tente de novo em instantes.'
           : data?.error?.message || 'Falha ao gerar resposta do Coach.',
+    });
+    return;
+  }
+
+  // Bloqueio de segurança do Gemini: prompt barrado (promptFeedback) ou
+  // geração interrompida (finishReason SAFETY, mesmo com texto parcial —
+  // parcial de conteúdo barrado não é entregue). Vira erro visível e
+  // distinguível no frontend, sem consumir cota (o bump de uso só acontece
+  // depois de uma resposta válida, mais abaixo — este retorno antecipado
+  // não passa por ele).
+  const candidate = data.candidates?.[0];
+  if (data.promptFeedback?.blockReason || candidate?.finishReason === 'SAFETY') {
+    console.warn('[gemini/generate] SAFETY_BLOCKED:',
+      data.promptFeedback?.blockReason || candidate.finishReason);
+    res.status(422).json({
+      code: 'SAFETY_BLOCKED',
+      message: 'O Coach não pôde responder a essa mensagem. Tente reformular.',
     });
     return;
   }
