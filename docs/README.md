@@ -15,6 +15,7 @@ kebab-case e entra neste índice com status.
 | `app-check-setup.md` | Vigente | Ativação do Firebase App Check |
 | `checklist-regressao-preview.md` | Vigente | Checklist de regressão/Preview |
 | `release-process.md` | Vigente | Versionamento, release e rollback |
+| `variaveis-ambiente.md` | Vigente | Env vars por ambiente (Production/Preview), sem valores |
 
 ## Histórico / estratégia (não operacional)
 | Documento | Status |
