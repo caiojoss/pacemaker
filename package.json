@@ -1,1 +1,19 @@
-{"description":"PACEMAKER — treino de corrida e musculação (Coach IA via proxy serverless, Auth anônima).","engines":{"node":">=18"},"name":"pacemaker","private":true,"scripts":{"test":"node --test \"tests/*.test.js\""},"version":"1.0.0"}
+{
+  "description": "PACEMAKER — treino de corrida e musculação (Coach IA via proxy serverless, Auth anônima).",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "pacemaker",
+  "private": true,
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\"",
+    "lint": "eslint api scripts tests eslint.config.js",
+    "format": "prettier --write \"api/**/*.js\" \"scripts/**/*.js\" \"tests/**/*.js\" eslint.config.js package.json",
+    "format:check": "prettier --check eslint.config.js package.json"
+  },
+  "version": "1.0.0",
+  "devDependencies": {
+    "eslint": "^9.39.5",
+    "prettier": "^3.10.2"
+  }
+}
