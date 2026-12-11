@@ -31,8 +31,8 @@
 //   - exp no futuro
 //   - sub presente (vira o uid)
 //
-// App Check (launch hardening, branch feat/launch-hardening):
-// O navegador envia o token do Firebase App Check (reCAPTCHA v3) no header
+// App Check (launch hardening):
+// O navegador envia o token do Firebase App Check (reCAPTCHA Enterprise) no header
 // `X-Firebase-AppCheck`. O token é um JWT RS256 verificado aqui com o JWKS
 // público do App Check (https://firebaseappcheck.googleapis.com/v1/jwks),
 // sem firebase-admin: checa assinatura, alg RS256, typ JWT,
@@ -45,6 +45,9 @@
 //                             log; a chamada segue (rollout seguro enquanto
 //                             o App Check não está configurado no console).
 // Passos de console: ver docs/app-check-setup.md.
+// A validação (ID Token + App Check) vive em api/_auth.js, compartilhada
+// com o /api/strava/token — authenticateRequest() concentra códigos e
+// mensagens de erro dos dois endpoints.
 //
 // Limite por usuário (launch hardening): persistente no Firestore, via
 // REST API com o próprio ID Token do usuário (sem segredo de servidor):
@@ -91,7 +94,7 @@
 //   GEMINI_API_KEY        — chave do Gemini (nunca commitar, nunca expor)
 //   FIREBASE_PROJECT_ID   — default "pacemaker-85909"
 
-const crypto = require('crypto');
+const { authenticateRequest } = require('../_auth');
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -309,233 +312,6 @@ async function bumpUserUsagePersistent(idToken, uid, prior) {
   }
 }
 
-// ── Validação do Firebase ID Token ───────────────────────────────────────
-// Retorna { ok: true, uid } ou { ok: false, code }, para que o handler
-// distinga as causas do erro (diagnóstico do 401 — Fase 1 do Security Sprint):
-//   - 'AUTH_PROVIDER_UNAVAILABLE': não foi possível buscar os certificados
-//     de validação (falha de rede). NÃO é token inválido: o usuário não deve
-//     receber "faça login novamente" por uma falha externa (503).
-//   - 'INVALID_TOKEN': assinatura inválida ou aud/iss/exp/sub incompatíveis
-//     com o projeto (401).
-//
-// Como funciona: o Firebase ID Token é um JWT RS256 assinado pelo Google.
-// A assinatura é verificada com os certificados públicos do Secure Token,
-// buscados em https://www.googleapis.com/robot/v1/metadata/x509/
-// securetoken@system.gserviceaccount.com e cacheados conforme o
-// Cache-Control da resposta. É o mesmo fluxo que o Firebase Admin SDK faz
-// internamente (verifyIdToken), sem depender do SDK.
-const SECURETOKEN_CERTS_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
-let _certsCache = null; // { certs, expiresAt }
-
-async function fetchSecureTokenCerts(forceRefresh) {
-  const now = Date.now();
-  if (!forceRefresh && _certsCache && _certsCache.expiresAt > now) return _certsCache.certs;
-  const r = await fetch(SECURETOKEN_CERTS_URL);
-  if (!r.ok) throw new Error(`certs HTTP ${r.status}`);
-  const certs = await r.json();
-  const cacheControl = r.headers.get('cache-control') || '';
-  const m = /max-age=(\d+)/.exec(cacheControl);
-  const maxAgeMs = m ? Math.min(Math.max(Number(m[1]), 300), 3600) * 1000 : 3600 * 1000;
-  _certsCache = { certs, expiresAt: now + maxAgeMs };
-  return certs;
-}
-
-function b64urlDecode(str) {
-  let s = String(str).replace(/-/g, '+').replace(/_/g, '/');
-  while (s.length % 4) s += '=';
-  return Buffer.from(s, 'base64');
-}
-
-async function verifyIdToken(idToken) {
-  const projectId = process.env.FIREBASE_PROJECT_ID || 'pacemaker-85909';
-  const parts = typeof idToken === 'string' ? idToken.split('.') : [];
-  if (parts.length !== 3) {
-    console.error('[gemini/generate] INVALID_TOKEN: token não é um JWT com 3 partes.');
-    return { ok: false, code: 'INVALID_TOKEN' };
-  }
-  let header;
-  let payload;
-  try {
-    header = JSON.parse(b64urlDecode(parts[0]).toString('utf8'));
-    payload = JSON.parse(b64urlDecode(parts[1]).toString('utf8'));
-  } catch (e) {
-    console.error('[gemini/generate] INVALID_TOKEN: token com header/payload inválidos.');
-    return { ok: false, code: 'INVALID_TOKEN' };
-  }
-  if (header.alg !== 'RS256' || !header.kid) {
-    console.error('[gemini/generate] INVALID_TOKEN: alg/kid incompatíveis (esperado RS256).');
-    return { ok: false, code: 'INVALID_TOKEN' };
-  }
-  let certs;
-  try {
-    certs = await fetchSecureTokenCerts(false);
-  } catch (e) {
-    console.error('[gemini/generate] AUTH_PROVIDER_UNAVAILABLE: falha de rede ao buscar certificados:', e.message);
-    return { ok: false, code: 'AUTH_PROVIDER_UNAVAILABLE' };
-  }
-  let cert = certs[header.kid];
-  if (!cert) {
-    // Rotação de chaves: o kid pode ser novo — busca os certificados de
-    // novo uma única vez antes de rejeitar.
-    try {
-      certs = await fetchSecureTokenCerts(true);
-      cert = certs[header.kid];
-    } catch (e) {
-      console.error('[gemini/generate] AUTH_PROVIDER_UNAVAILABLE: falha de rede ao buscar certificados:', e.message);
-      return { ok: false, code: 'AUTH_PROVIDER_UNAVAILABLE' };
-    }
-  }
-  if (!cert) {
-    console.error('[gemini/generate] INVALID_TOKEN: certificado (kid) não encontrado.');
-    return { ok: false, code: 'INVALID_TOKEN' };
-  }
-  const verifier = crypto.createVerify('RSA-SHA256');
-  verifier.update(`${parts[0]}.${parts[1]}`);
-  let signatureValid = false;
-  try {
-    signatureValid = verifier.verify(cert, b64urlDecode(parts[2]));
-  } catch (e) {
-    signatureValid = false;
-  }
-  if (!signatureValid) {
-    console.error('[gemini/generate] INVALID_TOKEN: assinatura inválida.');
-    return { ok: false, code: 'INVALID_TOKEN' };
-  }
-  if (!payload || payload.aud !== projectId) {
-    console.error('[gemini/generate] INVALID_TOKEN: aud incompatível com o projeto.');
-    return { ok: false, code: 'INVALID_TOKEN' };
-  }
-  if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
-    console.error('[gemini/generate] INVALID_TOKEN: iss incompatível com o projeto.');
-    return { ok: false, code: 'INVALID_TOKEN' };
-  }
-  if (!payload.exp || Number(payload.exp) * 1000 <= Date.now()) {
-    console.error('[gemini/generate] INVALID_TOKEN: token expirado.');
-    return { ok: false, code: 'INVALID_TOKEN' };
-  }
-  if (!payload.sub) {
-    console.error('[gemini/generate] INVALID_TOKEN: token sem sub.');
-    return { ok: false, code: 'INVALID_TOKEN' };
-  }
-  return { ok: true, uid: payload.sub };
-}
-
-// ── Validação do Firebase App Check Token (launch hardening) ─────────────
-// O App Check token também é um JWT RS256, mas com emissor e JWKS próprios:
-//   - JWKS: https://firebaseappcheck.googleapis.com/v1/jwks
-//   - iss === https://firebaseappcheck.googleapis.com/<projectNumber>
-//   - aud contém projects/<projectNumber>
-//   - header: alg RS256, typ JWT, kid presente
-//   - exp no futuro, sub presente (vira o appId)
-// O <projectNumber> NÃO é o projectId: é o número do projeto (consta no
-// appId público do Firebase web, ex.: 1:<projectNumber>:web:...).
-// Verificação sem firebase-admin, no mesmo padrão do verifyIdToken acima.
-// Retorna { ok: true, appId } ou { ok: false, code }:
-//   - 'APP_CHECK_UNAVAILABLE': falha de rede ao buscar o JWKS (503).
-//   - 'APP_CHECK_INVALID': assinatura/claims incompatíveis (401).
-const APPCHECK_JWKS_URL = 'https://firebaseappcheck.googleapis.com/v1/jwks';
-const FIREBASE_PROJECT_NUMBER = process.env.FIREBASE_PROJECT_NUMBER || '724345484064';
-let _appCheckJwks = null; // { keys: Map(kid -> JWK), expiresAt }
-
-async function fetchAppCheckJwks(forceRefresh) {
-  const now = Date.now();
-  if (!forceRefresh && _appCheckJwks && _appCheckJwks.expiresAt > now) return _appCheckJwks.keys;
-  const r = await fetch(APPCHECK_JWKS_URL);
-  if (!r.ok) throw new Error(`jwks HTTP ${r.status}`);
-  const data = await r.json();
-  const cacheControl = r.headers.get('cache-control') || '';
-  const m = /max-age=(\d+)/.exec(cacheControl);
-  // O Admin SDK cacheia o JWKS por até 6h; aqui o teto é 6h, o piso 5min.
-  const maxAgeMs = m ? Math.min(Math.max(Number(m[1]), 300), 21600) * 1000 : 3600 * 1000;
-  const keys = new Map();
-  for (const k of (data.keys || [])) {
-    if (k.kid && k.kty === 'RSA') keys.set(k.kid, k);
-  }
-  _appCheckJwks = { keys, expiresAt: now + maxAgeMs };
-  return keys;
-}
-
-async function verifyAppCheckToken(token) {
-  const parts = typeof token === 'string' ? token.split('.') : [];
-  if (parts.length !== 3) {
-    return { ok: false, code: 'APP_CHECK_INVALID' };
-  }
-  let header;
-  let payload;
-  try {
-    header = JSON.parse(b64urlDecode(parts[0]).toString('utf8'));
-    payload = JSON.parse(b64urlDecode(parts[1]).toString('utf8'));
-  } catch (e) {
-    return { ok: false, code: 'APP_CHECK_INVALID' };
-  }
-  if (header.alg !== 'RS256' || header.typ !== 'JWT' || !header.kid) {
-    console.error('[gemini/generate] APP_CHECK_INVALID: header alg/typ/kid incompatíveis.');
-    return { ok: false, code: 'APP_CHECK_INVALID' };
-  }
-  let keys;
-  try {
-    keys = await fetchAppCheckJwks(false);
-  } catch (e) {
-    console.error('[gemini/generate] APP_CHECK_UNAVAILABLE: falha de rede ao buscar JWKS:', e.message);
-    return { ok: false, code: 'APP_CHECK_UNAVAILABLE' };
-  }
-  let jwk = keys.get(header.kid);
-  if (!jwk) {
-    // Rotação de chaves: o kid pode ser novo — busca o JWKS de novo uma
-    // única vez antes de rejeitar.
-    try {
-      keys = await fetchAppCheckJwks(true);
-      jwk = keys.get(header.kid);
-    } catch (e) {
-      console.error('[gemini/generate] APP_CHECK_UNAVAILABLE: falha de rede ao buscar JWKS:', e.message);
-      return { ok: false, code: 'APP_CHECK_UNAVAILABLE' };
-    }
-  }
-  if (!jwk) {
-    console.error('[gemini/generate] APP_CHECK_INVALID: chave (kid) não encontrada no JWKS.');
-    return { ok: false, code: 'APP_CHECK_INVALID' };
-  }
-  let keyObject;
-  try {
-    keyObject = crypto.createPublicKey({ key: jwk, format: 'jwk' });
-  } catch (e) {
-    console.error('[gemini/generate] APP_CHECK_INVALID: JWK inválida.');
-    return { ok: false, code: 'APP_CHECK_INVALID' };
-  }
-  const verifier = crypto.createVerify('RSA-SHA256');
-  verifier.update(`${parts[0]}.${parts[1]}`);
-  let signatureValid = false;
-  try {
-    signatureValid = verifier.verify(keyObject, b64urlDecode(parts[2]));
-  } catch (e) {
-    signatureValid = false;
-  }
-  if (!signatureValid) {
-    console.error('[gemini/generate] APP_CHECK_INVALID: assinatura inválida.');
-    return { ok: false, code: 'APP_CHECK_INVALID' };
-  }
-  if (payload.iss !== `https://firebaseappcheck.googleapis.com/${FIREBASE_PROJECT_NUMBER}`) {
-    console.error('[gemini/generate] APP_CHECK_INVALID: iss incompatível com o projeto.');
-    return { ok: false, code: 'APP_CHECK_INVALID' };
-  }
-  const aud = payload.aud;
-  const audOk = aud === `projects/${FIREBASE_PROJECT_NUMBER}`
-    || (Array.isArray(aud) && aud.includes(`projects/${FIREBASE_PROJECT_NUMBER}`));
-  if (!audOk) {
-    console.error('[gemini/generate] APP_CHECK_INVALID: aud incompatível com o projeto.');
-    return { ok: false, code: 'APP_CHECK_INVALID' };
-  }
-  if (!payload.exp || Number(payload.exp) * 1000 <= Date.now()) {
-    console.error('[gemini/generate] APP_CHECK_INVALID: token expirado.');
-    return { ok: false, code: 'APP_CHECK_INVALID' };
-  }
-  if (!payload.sub) {
-    console.error('[gemini/generate] APP_CHECK_INVALID: token sem sub (appId).');
-    return { ok: false, code: 'APP_CHECK_INVALID' };
-  }
-  return { ok: true, appId: payload.sub };
-}
-
 // ── Validação do corpo ───────────────────────────────────────────────────
 function validBody(body) {
   if (!body || typeof body !== 'object') return 'Corpo da requisição inválido. Envie JSON.';
@@ -599,48 +375,14 @@ module.exports = async function handler(req, res) {
     return;
   }
 
-  // Auth: só usuário logado no Firebase do projeto.
-  const auth = req.headers.authorization || '';
-  const idToken = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-  if (!idToken) {
-    console.error('[gemini/generate] NO_TOKEN: requisição sem Authorization Bearer.');
-    res.status(401).json({ code: 'NO_TOKEN', message: 'Autenticação necessária. Envie o Firebase ID Token.' });
-    return;
-  }
-  const authResult = await verifyIdToken(idToken);
-  if (!authResult.ok) {
-    if (authResult.code === 'AUTH_PROVIDER_UNAVAILABLE') {
-      res.status(503).json({ code: 'AUTH_PROVIDER_UNAVAILABLE', message: 'Serviço de autenticação indisponível no momento. Tente novamente.' });
-      return;
-    }
-    res.status(401).json({ code: 'INVALID_TOKEN', message: 'Token inválido ou expirado. Faça login novamente.' });
-    return;
-  }
+  // Auth: só usuário logado no Firebase do projeto (Google ou anônimo) +
+  // App Check com enforcement gradual — validação compartilhada em
+  // api/_auth.js, mesmo padrão do /api/strava/token. Em falha, o helper
+  // já escreveu a resposta (401/503 com code) e retorna { ok: false }.
+  const authResult = await authenticateRequest(req, res, '[gemini/generate]');
+  if (!authResult.ok) return;
   const user = { uid: authResult.uid };
-
-  // App Check: token no header X-Firebase-AppCheck (reCAPTCHA v3).
-  // Enforcement gradual por env var — ver comentário no topo do arquivo.
-  const appCheckEnforce = process.env.APP_CHECK_ENFORCE === 'true';
-  const appCheckToken = req.headers['x-firebase-appcheck'] || '';
-  if (appCheckToken) {
-    const acResult = await verifyAppCheckToken(appCheckToken);
-    if (!acResult.ok) {
-      if (acResult.code === 'APP_CHECK_UNAVAILABLE') {
-        res.status(503).json({ code: 'APP_CHECK_UNAVAILABLE', message: 'Serviço de verificação indisponível no momento. Tente novamente.' });
-        return;
-      }
-      console.error('[gemini/generate] APP_CHECK_INVALID: token App Check inválido.');
-      if (appCheckEnforce) {
-        res.status(401).json({ code: 'APP_CHECK_INVALID', message: 'Verificação de app inválida. Atualize o app e tente novamente.' });
-        return;
-      }
-      console.warn('[gemini/generate] App Check inválido, mas enforcement desligado (APP_CHECK_ENFORCE != "true") — permitindo a chamada.');
-    }
-  } else if (appCheckEnforce) {
-    console.error('[gemini/generate] APP_CHECK_REQUIRED: chamada sem token App Check com enforcement ligado.');
-    res.status(401).json({ code: 'APP_CHECK_REQUIRED', message: 'Verificação de app necessária. Atualize o app e tente novamente.' });
-    return;
-  }
+  const idToken = authResult.idToken;
 
   // Corpo: a Vercel normalmente já entrega req.body parseado quando
   // Content-Type é application/json, mas tratamos string por segurança.

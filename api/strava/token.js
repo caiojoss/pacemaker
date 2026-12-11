@@ -9,7 +9,13 @@
 // exclusivamente de process.env e nunca incluído na resposta.
 //
 // O frontend (exchangeStravaCode, refreshStravaToken) chama este endpoint
-// via fetch same-origin ('/api/strava/token').
+// via fetch same-origin ('/api/strava/token'), enviando o Firebase ID Token
+// (Authorization: Bearer) e o token do App Check (X-Firebase-AppCheck) —
+// mesmo padrão do /api/gemini/generate, validação compartilhada em
+// api/_auth.js. Sessão anônima também vale: o que se exige é um usuário do
+// projeto (Google ou anônimo) chamando pelo app, não uma conta específica.
+// Sem isso, qualquer um com um code/refresh_token do Strava podia usar este
+// endpoint como oráculo de troca usando o Client Secret do servidor.
 //
 // Request esperado (POST, JSON):
 //   { "code": "<código OAuth recebido no redirect>" }   -> grant_type=authorization_code
@@ -27,10 +33,10 @@ const STRAVA_TOKEN_URL = 'https://www.strava.com/oauth/token';
 // no navegador e usar este endpoint como oráculo de troca de token,
 // apesar do comentário antigo afirmar o contrário. O frontend chama
 // same-origin (fetch('/api/strava/token')), então a allowlist não quebra
-// o fluxo OAuth; ela só impede terceiros. Este endpoint não exige auth
-// (o segredo protegido é o Client Secret, que nunca sai do servidor) —
-// CORS aqui é defesa em profundidade. Allow-Headers fica só com
-// Content-Type, único header que o frontend envia.
+// o fluxo OAuth; ela só impede terceiros. CORS é defesa em profundidade —
+// a barreira de verdade é a autenticação (ID Token + App Check, ver
+// api/_auth.js), igual ao proxy do Gemini.
+const { authenticateRequest } = require('../_auth');
 const ALLOWED_ORIGINS = [
   'https://pacemaker-hazel.vercel.app',
 ];
@@ -53,7 +59,7 @@ function setCorsHeaders(req, res) {
     res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Firebase-AppCheck');
 }
 
 module.exports = async function handler(req, res) {
@@ -83,6 +89,15 @@ module.exports = async function handler(req, res) {
     res.status(500).json({ message: 'Configuração do servidor incompleta.' });
     return;
   }
+
+  // Auth: mesmo padrão do /api/gemini/generate (api/_auth.js) — Firebase
+  // ID Token obrigatório (Google ou anônimo) + App Check com enforcement
+  // gradual via APP_CHECK_ENFORCE. Em falha, o helper já escreveu a
+  // resposta (401/503 com code) e o Strava nem é chamado — o que também
+  // torna seguro o frontend repetir a chamada com ID Token renovado,
+  // inclusive na troca inicial com code OAuth (uso único).
+  const authResult = await authenticateRequest(req, res, '[strava/token]');
+  if (!authResult.ok) return;
 
   // Vercel normalmente já entrega req.body parseado quando Content-Type é
   // application/json, mas tratamos o caso de vir como string por segurança.

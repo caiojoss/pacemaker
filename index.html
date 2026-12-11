@@ -6579,14 +6579,55 @@ async function handleStravaCallback() {
   await exchangeStravaCode(code);
 }
 
+// ── POST autenticado para /api/strava/token ──────────────────────────────
+// O endpoint exige o mesmo padrão do proxy do Coach: Firebase ID Token
+// (Authorization: Bearer) + token do App Check (X-Firebase-AppCheck).
+// Reusa ensureCoachAuth() — sessão Google existente ou anônima criada sob
+// demanda — e o getter de App Check do fluxo do Coach. Sem sessão
+// utilizável, lança erro visível: nunca chama o endpoint sem auth.
+// Em 401 com code do nosso servidor (ID Token expirado em cache), renova
+// o token e tenta uma única vez, como callGeminiViaProxy. O retry é
+// seguro inclusive na troca inicial: a rejeição acontece antes de o
+// servidor chamar o Strava, então o code OAuth não é consumido.
+async function postStravaToken(payload) {
+  let user;
+  try {
+    user = await ensureCoachAuth();
+  } catch(e) {
+    console.warn('[strava] Auth indisponível:', e.code || e.message);
+    const err = new Error('Faça login para conectar o Strava.');
+    err.handled = true; throw err;
+  }
+  const appCheckHeaders = {};
+  try {
+    const acToken = window._pmGetAppCheckToken ? await window._pmGetAppCheckToken() : '';
+    if (acToken) appCheckHeaders['X-Firebase-AppCheck'] = acToken;
+  } catch (e) {
+    console.warn('[strava] App Check indisponível — seguindo sem token:', e.message);
+  }
+  const post = (token) => fetch('/api/strava/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}`, ...appCheckHeaders },
+    body: JSON.stringify(payload)
+  });
+  let res = await post(await user.getIdToken());
+  if(res.status === 401) {
+    const peek = await res.clone().json().catch(() => null);
+    if(peek && (peek.code === 'INVALID_TOKEN' || peek.code === 'NO_TOKEN')) {
+      try {
+        res = await post(await user.getIdToken(true));
+      } catch(e) {
+        console.warn('[strava] Falha ao renovar o ID Token:', e.message);
+      }
+    }
+  }
+  return res;
+}
+
 async function exchangeStravaCode(code) {
   try {
     showToast('Conectando ao Strava...');
-    const res = await fetch('/api/strava/token', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ code })
-    });
+    const res = await postStravaToken({ code });
     const data = await res.json().catch(() => null);
 
     // Validação da resposta ANTES de salvar qualquer coisa: precisa ser 2xx
@@ -6622,7 +6663,9 @@ async function exchangeStravaCode(code) {
       showToast('Erro: ' + (data?.message || 'Não foi possível conectar ao Strava.'), 'error');
     }
   } catch(e) {
-    showToast('Erro de conexão com Strava', 'error');
+    // Erro de auth já traz mensagem própria (ex.: sem sessão utilizável);
+    // o resto é falha de rede/servidor.
+    showToast(e.handled ? e.message : 'Erro de conexão com Strava', 'error');
     console.error('Strava exchange failed:', e.message);
   }
 }
@@ -6633,10 +6676,7 @@ async function refreshStravaToken() {
   if(!t) return null;
   if(Date.now()/1000 < t.expires_at - 300) return t.access_token; // Still valid
   try {
-    const res = await fetch('/api/strava/token', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ refresh_token: t.refresh_token })
-    });
+    const res = await postStravaToken({ refresh_token: t.refresh_token });
     const data = await res.json().catch(() => null);
     if(res.ok && data && typeof data.access_token === 'string' && data.access_token) {
       const updated = {...t, access_token:data.access_token, refresh_token:data.refresh_token, expires_at:data.expires_at};
@@ -6644,7 +6684,11 @@ async function refreshStravaToken() {
       return data.access_token;
     }
     const err = new Error(data?.message || `HTTP ${res.status}`);
-    err.reconnect = res.status === 400 || res.status === 401;
+    // Erros do NOSSO servidor trazem `code` (NO_TOKEN/INVALID_TOKEN/
+    // APP_CHECK_*/AUTH_PROVIDER_UNAVAILABLE): são problema de sessão do
+    // app, não do Strava — não mandar o usuário reconectar o Strava.
+    // Só 400/401 repassados do Strava (sem code) significam reconectar.
+    err.reconnect = (res.status === 400 || res.status === 401) && !data?.code;
     throw err;
   } catch(e) {
     _stravaTokenRefreshError = e;
