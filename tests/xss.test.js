@@ -54,7 +54,7 @@ const formatDateSrc = extract(/function formatDate\(d\) \{[\s\S]*?\n\}/, 'format
 const workoutItemHTMLSrc = extractBetween('function workoutItemHTML(w) {', '\nfunction editWorkout(id) {', 'workoutItemHTML()');
 const renderChatMsgsSrc = extractBetween('function renderChatMsgs() {', '\nfunction addTypingIndicator() {', 'renderChatMsgs()');
 // Dependências de validateCoachPlan()/extractCoachPlan() (idem coach-plan.test.js).
-const todaySrc = extract(/function today\(\) \{[^\n]*\}/, 'today()');
+const todaySrc = extract(/function today\(now\) \{[^\n]*\}/, 'today()');
 const weekStartSrc = extract(/function weekStart\(d\) \{[\s\S]*?\n\}/, 'weekStart()');
 const addDaysStrSrc = extract(/function addDaysStr\(dateStr, n\) \{[\s\S]*?\n\}/, 'addDaysStr()');
 const coachRunTypesSrc = extract(/const COACH_RUN_TYPES = \[[^\]]*\];/, 'COACH_RUN_TYPES');

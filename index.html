@@ -2343,7 +2343,12 @@ function deleteWorkout() {
 }
 
 // ==================== HELPERS ====================
-function today() { return new Date().toISOString().split('T')[0]; }
+// Data de hoje em America/Sao_Paulo (fuso do produto — mesmo do rate limit
+// do proxy), independente do fuso do aparelho. Antes era UTC
+// (toISOString): entre 21h e 23h59 BRT o app já vivia o dia seguinte.
+// Linha única de propósito: os testes extraem today() por regex.
+// Parâmetro opcional só para teste com relógio mockado.
+function today(now) { return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now||new Date()); }
 function formatDate(d) {
   const dt = new Date(d+'T12:00:00');
   return dt.toLocaleDateString('pt-BR', {day:'numeric',month:'short'});
@@ -3902,6 +3907,37 @@ function updateGeminiBadge() {
 //
 // Tudo isso é montado em buildSystemPrompt() e enviado como system_instruction
 // para a API do Gemini em sendToGemini().
+// ── Contexto temporal e de plano do Coach ──────────────────────────────
+// O prompt precisa dizer EXPLICITAMENTE que dia é hoje (data + dia da
+// semana + trabalho/folga) e quais treinos já estão planejados. Sem isso o
+// modelo ancora em mensagens antigas do histórico (respondeu "hoje é
+// quinta (10/12)" numa sexta 11/12) e sugere sessão que já existe no
+// Planner (propôs longão no fds com Longão 8km já planejado no sábado).
+const COACH_WEEKDAY_NAMES = ['domingo','segunda-feira','terça-feira','quarta-feira','quinta-feira','sexta-feira','sábado'];
+function coachWeekdayName(dateStr) {
+  // Meio-dia UTC: o dia da semana de uma data AAAA-MM-DD não depende de fuso.
+  return COACH_WEEKDAY_NAMES[new Date(dateStr+'T12:00:00Z').getUTCDay()];
+}
+function formatDateBR(dateStr) {
+  const [y,m,d] = String(dateStr).split('-');
+  return `${d}/${m}/${y}`;
+}
+function buildTodayLine(todayStr, isWork) {
+  return `HOJE: ${coachWeekdayName(todayStr)}, ${formatDateBR(todayStr)} (${todayStr}) — dia de ${isWork?'TRABALHO':'FOLGA'} (America/Sao_Paulo). Esta é a referência única de "hoje", "amanhã" e dias da semana: ignore qualquer data implícita em mensagens antigas do histórico da conversa.`;
+}
+// Sessões já planejadas de hoje até o fim da próxima semana, em texto para
+// o prompt. Teto de linhas para não estourar o limite de 8.000 chars do
+// proxy (o bloco de memória já cede espaço via orçamento dinâmico).
+function buildPlannedSessionsBlock(workouts, todayStr, endStr) {
+  const planned = (workouts||[])
+    .filter(w=>w && w.planned && w.date && w.date>=todayStr && w.date<=endStr)
+    .sort((a,b)=>a.date.localeCompare(b.date))
+    .slice(0,14);
+  if(!planned.length) return 'Nenhum treino planejado de hoje até o fim da próxima semana.';
+  return planned.map(w=>
+    `- ${formatDateBR(w.date)} (${coachWeekdayName(w.date)})${w.date===todayStr?' [HOJE]':''} — ${typeLabel(w.type,w)}${w.dist?' '+w.dist+'km':''}`
+  ).join('\n');
+}
 function buildSystemPrompt() {
   const c = buildCoachContext();
   const p = state.athleteProfile||{};
@@ -3938,12 +3974,14 @@ function buildSystemPrompt() {
     : `- Prova: ${cfg.raceName||'não definida'} em ${cfg.raceDate||'data não configurada'} (${c.days} dias)`;
 
   // Datas reais das duas semanas que o Coach pode planejar.
-  const thisWs = weekStart(today());
+  const todayStr = today();
+  const thisWs = weekStart(todayStr);
   const planWeeksText = [thisWs, addDaysStr(thisWs,7)].map((ws,i)=>
     `${i?'PRÓXIMA SEMANA':'SEMANA ATUAL'} (semana=${ws}):\n` + COACH_DAY_NAMES.map((n,j)=>{
       const d = addDaysStr(ws,j);
       return `${d} ${n} ${isWorkDay(d)?'TRABALHO':'FOLGA'}`;
     }).join('; ')).join('\n');
+  const plannedSessionsText = buildPlannedSessionsBlock(state.workouts, todayStr, addDaysStr(thisWs,13));
 
   // v0.9.2: estratégia inicial gerada pela IA — fonte de verdade compartilhada com o Planner
   const strategyBlock = state.aiStrategy?.rationale
@@ -3951,6 +3989,7 @@ function buildSystemPrompt() {
     : '';
 
   const basePrompt = `Você é o Coach AI do Pacemaker, treinador pessoal de corrida e musculação de ${c.athleteName}.
+${buildTodayLine(todayStr, isWorkDay(todayStr))}
 
 PERFIL DO ATLETA:
 - Objetivo: ${goalLabel}
@@ -3966,11 +4005,17 @@ NUNCA infira ou recalcule trabalho/folga a partir do tipo de escala (ex: "2x2") 
 dias abaixo, tal como estão, mesmo que pareçam não seguir um padrão simples de alternância:
 ${c.weekScheduleText}
 
-CONTEXTO DE EVOLUÇÃO (8 SEMANAS):
+TREINOS JÁ PLANEJADOS NO PLANNER (de hoje até o fim da próxima semana — já estão no calendário do atleta):
+${plannedSessionsText}
+NUNCA sugira uma sessão nova em dia que já tem treino planejado, nem proponha longão se já houver
+longão planejado na semana. Se for ajustar, parta deste plano existente (mantenha, mova ou troque
+sessões dele no bloco <plano>) em vez de montar outro por cima.
+
+CONTEXTO DE EVOLUÇÃO (8 SEMANAS — Adh = aderência vs meta daquela semana):
 ${evolution}
 
-ESTADO ATUAL (${today()}):
-- Semana: ${c.wkm}km | Meta: ${getWeeklyTarget(weekStart(today())).targetKm}km | Aderência: ${c.adh}%
+ESTADO ATUAL (${todayStr}):
+- Semana atual: ${c.wkm}km executados | Meta: ${getWeeklyTarget(weekStart(todayStr)).targetKm}km | Aderência da semana atual: ${c.adh}%
 - Fadiga Recente: ${c.fatigueTrend||'--'}/5 | RPE: ${c.rpeTrend||'--'}/10
 ${isHealthGoal ? '' : `- Distância da prova: ${c.goalDistanceKm?c.goalDistanceKm.toFixed(1)+'km':'não definida'} | Previsão atual: ${c.pred?secToTime(c.pred):'sem dados'}${c.targetPaceInfo?` | Meta: ${c.targetPaceInfo.targetLabel} | Pace alvo: ${c.targetPaceInfo.targetPaceStr}/km`:''}`}
 
@@ -4017,7 +4062,7 @@ diagnóstico e o raciocínio (até 3 parágrafos curtos) e termine com um único
 - O app transforma o bloco em uma janela de revisão; o atleta não vê o bloco.
 - tipo: z2, long, interval, progressivo, tempo, recovery, bike, swim, strength ou rest.
 - km: só para corrida. forca: true quando houver musculação no mesmo dia.
-- Envie sempre a semana completa a partir de hoje (${today()}), mesmo que o ajuste seja em um dia só.
+- Envie sempre a semana completa a partir de hoje (${todayStr}), mesmo que o ajuste seja em um dia só.
 - Respeite a rotina e as observações do atleta sobre treinar em dias de trabalho e de folga.
 - Se hoje for domingo, planeje a PRÓXIMA SEMANA, salvo pedido em contrário.
 - O plano só é salvo quando o atleta confirma: nunca diga que já salvou.
@@ -4152,7 +4197,7 @@ function buildCoachContext() {
   const pred = predictRaceTime(goalDistanceKm);
   const targetPaceInfo = getTargetPaceInfo(); // null se sem tempo alvo definido
   const adh = planAdherence();
-  const tomorrowStr = new Date(Date.now()+86400000).toISOString().split('T')[0];
+  const tomorrowStr = addDaysStr(today(),1);
   
   // 8-Week Context Engine v1
   const history8w = get8WeekStats();
@@ -4235,8 +4280,10 @@ function renderCoachContext() {
   const lastWeek = c.lastWeek || { km: 0, adherence: 0 };
 
   // Status bar
+  // Aderência rotulada por semana: antes o header mostrava a da semana
+  // passada (ex.: 2%) ao lado do km atual, parecendo a aderência de hoje.
   document.getElementById('coach-context-box').textContent =
-    `${c.athleteName} · ${c.days} dias · ${c.wkm}km executados · Semana passada: ${lastWeek.km}km · Aderência: ${lastWeek.adherence}%`;
+    `${c.athleteName} · ${c.days} dias · Semana atual: ${c.wkm}km executados (aderência ${c.adh==null?'--':c.adh}%) · Semana passada: ${lastWeek.km}km (aderência ${lastWeek.adherence}%)`;
 
   // Insights block
   const insights = generateCoachInsights(c);
@@ -5945,10 +5992,14 @@ async function callGeminiViaProxy({ systemPrompt, history, userText, model, temp
   } else if(res.status === 422 && code === 'SAFETY_BLOCKED') {
     friendly = '⚠️ O Coach não pôde responder a essa mensagem por segurança. Tente reformular a pergunta.';
   } else if(res.status === 429) {
+    // 429 do proxy = limite diário (mensagem do servidor); 429 repassado do
+    // Google = sobrecarga momentânea — o servidor já distingue no texto.
     friendly = `⚠️ ${msg}`;
+  } else if(res.status === 502 && code === 'UPSTREAM_INVALID') {
+    friendly = '⚠️ O Coach retornou uma resposta inválida. Tente novamente.';
   } else if(res.status === 502 || /overloaded|high demand|unavailable|try again later/i.test(msg)) {
-    // Indisponibilidade temporária / alta demanda do provedor de IA —
-    // mesma mensagem que o caminho direto antigo exibia nesses casos.
+    // Indisponibilidade temporária / alta demanda do provedor de IA
+    // (UPSTREAM_UNAVAILABLE; 502 sem código = proxy antigo, mesmo texto).
     friendly = '⚠️ O Coach está temporariamente indisponível.\nEstamos enfrentando uma alta demanda no serviço de IA. Tente novamente em alguns instantes.';
   } else {
     friendly = `⚠️ Coach: ${msg}. Tente novamente.`;

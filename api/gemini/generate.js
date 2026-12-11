@@ -485,7 +485,7 @@ module.exports = async function handler(req, res) {
     );
   } catch (e) {
     console.error('[gemini/generate] Falha de rede ao chamar o Gemini:', e.message);
-    res.status(502).json({ message: 'Não foi possível contatar o Coach. Tente novamente.' });
+    res.status(502).json({ code: 'UPSTREAM_UNAVAILABLE', message: 'Não foi possível contatar o Coach. Tente novamente.' });
     return;
   }
 
@@ -494,7 +494,7 @@ module.exports = async function handler(req, res) {
     data = await geminiRes.json();
   } catch (e) {
     console.error('[gemini/generate] Resposta do Gemini não é JSON válido.');
-    res.status(502).json({ message: 'Resposta inválida do Coach.' });
+    res.status(502).json({ code: 'UPSTREAM_INVALID', message: 'Resposta inválida do Coach.' });
     return;
   }
 
@@ -503,6 +503,10 @@ module.exports = async function handler(req, res) {
     // expor detalhes internos. A chave nunca aparece na resposta.
     const status = geminiRes.status === 429 ? 429 : geminiRes.status === 400 ? 400 : 502;
     res.status(status).json({
+      // 5xx do Google (ex.: 503 "high demand") é indisponibilidade
+      // temporária do provedor; o front mostra a mensagem de alta demanda
+      // só nesse caso, não para qualquer 502.
+      ...(status === 502 ? { code: geminiRes.status >= 500 ? 'UPSTREAM_UNAVAILABLE' : 'UPSTREAM_ERROR' } : {}),
       message:
         status === 429
           ? 'O Coach está sobrecarregado no momento. Tente de novo em instantes.'
@@ -538,7 +542,7 @@ module.exports = async function handler(req, res) {
     .trim();
 
   if (!reply) {
-    res.status(502).json({ message: 'O Coach não retornou uma resposta. Tente novamente.' });
+    res.status(502).json({ code: 'UPSTREAM_INVALID', message: 'O Coach não retornou uma resposta. Tente novamente.' });
     return;
   }
 

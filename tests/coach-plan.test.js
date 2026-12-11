@@ -18,7 +18,7 @@ function extract(pattern, label) {
 }
 
 const sources = [
-  extract(/function today\(\) \{[^\n]*\}/, 'today()'),
+  extract(/function today\(now\) \{[^\n]*\}/, 'today()'),
   extract(/function weekStart\(d\) \{[\s\S]*?\n\}/, 'weekStart()'),
   extract(/function addDaysStr\(dateStr, n\) \{[\s\S]*?\n\}/, 'addDaysStr()'),
   extract(/const COACH_RUN_TYPES = \[[^\]]*\];/, 'COACH_RUN_TYPES'),
