@@ -310,6 +310,30 @@ onAuthStateChanged(fbAuth, user => {
   @keyframes motion-pulse{0%,100%{opacity:0.4}50%{opacity:1}}
 }
 
+/* ── Skeleton screens (carregamento) ────────────────────────────────────
+   Placeholders com shimmer nos blocos principais do Dashboard/Planner.
+   O app renderiza síncrono do localStorage no boot, então skeleton em
+   toda navegação só piscaria: ele existe (1) no HTML inicial, cobrindo
+   o primeiro paint até o script principal rodar — o primeiro
+   renderDashboard()/renderPlanner() sobrescreve e remove; e (2) no
+   sync inicial da nuvem quando ele demora e ainda não há dados locais
+   (ver pmScheduleSyncSkeleton). Larguras via style inline, padrão do
+   arquivo (CSP já permite style-src 'unsafe-inline'; nenhum handler
+   inline novo). */
+.pm-skeleton{
+  display:block;border-radius:var(--r-control);
+  background:linear-gradient(90deg,rgba(255,255,255,.05) 25%,rgba(255,255,255,.11) 50%,rgba(255,255,255,.05) 75%);
+  background-size:200% 100%;
+  animation:pm-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes pm-skeleton-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+.pm-skeleton-line{height:12px;margin:10px 0}
+.pm-skeleton-title{height:30px;margin:6px 0}
+.pm-skeleton-cell{min-height:64px}
+@media (prefers-reduced-motion: reduce){
+  .pm-skeleton{animation:none;opacity:.6}
+}
+
 /* ── v1.0 (P0): foco de teclado global ──────────────────────────────────
    Hoje só .form-input:focus existe. Todo elemento interativo (botão,
    card clicável, chip, toggle) precisa de indicação visível de foco por
@@ -1147,7 +1171,7 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
   <div class="desktop-content" id="desktop-content">
   <div class="scroll-area" id="scroll-area">
     <!-- DASHBOARD -->
-    <div id="sec-dashboard" class="section active dashboard-v2">
+    <div id="sec-dashboard" class="section active dashboard-v2" aria-busy="true">
       <div class="db-v2-shell">
         <div class="db-v2-topline">
           <span class="db-v2-brand"><span class="db-v2-brand-dot"></span>PACEMAKER</span>
@@ -1188,16 +1212,16 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
             <div class="db-v2-label" id="db-next-heading">PRÓXIMO TREINO</div>
             <div class="db-v2-date" id="db-next-date">—</div>
           </div>
-          <div class="db-v2-workout-title" id="db-next-title">—</div>
-          <div class="db-v2-workout-detail" id="db-next-detail">—</div>
+          <div class="db-v2-workout-title" id="db-next-title"><span class="pm-skeleton pm-skeleton-title" style="width:55%" aria-hidden="true"></span></div>
+          <div class="db-v2-workout-detail" id="db-next-detail"><span class="pm-skeleton pm-skeleton-line" style="width:40%" aria-hidden="true"></span></div>
           <button class="btn btn-primary db-v2-cta" onclick="openLogFromPlan()">VER TREINO <span aria-hidden="true">→</span></button>
         </section>
 
-        <section class="db-v2-block db-v2-week" id="db-exec-card" aria-label="Resumo da semana"></section>
+        <section class="db-v2-block db-v2-week" id="db-exec-card" aria-label="Resumo da semana"><div aria-hidden="true"><span class="pm-skeleton pm-skeleton-line" style="width:35%"></span><span class="pm-skeleton pm-skeleton-title" style="width:70%"></span><span class="pm-skeleton pm-skeleton-line" style="width:50%"></span></div></section>
 
         <section class="db-v2-block db-v2-context" id="db-context-card" aria-labelledby="db-context-heading">
           <div class="db-v2-label" id="db-context-heading">CONTEXTO</div>
-          <p class="db-v2-context-copy" id="db-context-text">Carregando seu resumo semanal…</p>
+          <p class="db-v2-context-copy" id="db-context-text"><span class="pm-skeleton pm-skeleton-line" style="width:85%" aria-hidden="true"></span><span class="pm-skeleton pm-skeleton-line" style="width:60%" aria-hidden="true"></span></p>
           <div class="db-v2-context-foot">
             <button class="btn btn-ghost db-v2-coach-cta" onclick="goTo('sec-coach')">CONVERSAR COM COACH <span aria-hidden="true">→</span></button>
           </div>
@@ -1240,7 +1264,7 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
     </div>
 
     <!-- PLANNER -->
-    <div id="sec-planner" class="section">
+    <div id="sec-planner" class="section" aria-busy="true">
       <div class="section-title">
         <span>Planner</span>
         <div style="display:flex;gap:6px">
@@ -1253,7 +1277,7 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
         <div class="cal-label">Seg</div><div class="cal-label">Ter</div><div class="cal-label">Qua</div>
         <div class="cal-label">Qui</div><div class="cal-label">Sex</div><div class="cal-label">Sáb</div><div class="cal-label">Dom</div>
       </div>
-      <div class="cal-grid" id="planner-grid" style="margin-bottom:14px"></div>
+      <div class="cal-grid" id="planner-grid" style="margin-bottom:14px"><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div><div class="pm-skeleton pm-skeleton-cell" aria-hidden="true"></div></div>
       <div style="display:flex;gap:12px;font-size:10px;color:var(--text3);font-family:var(--mono);padding:10px 0;border-top:0.5px solid var(--border);margin-bottom:14px">
         <span style="display:flex;align-items:center;gap:5px"><span style="width:10px;height:3px;background:var(--blue);display:inline-block;border-radius:1px"></span>Trabalho</span>
         <span style="display:flex;align-items:center;gap:5px"><span style="width:10px;height:3px;background:var(--purple);display:inline-block;border-radius:1px"></span>Folga</span>
@@ -1261,11 +1285,11 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
       </div>
       <div class="card" style="margin-bottom:10px">
         <div class="label" style="margin-bottom:8px">Semana atual</div>
-        <div id="planner-week-suggestion"></div>
+        <div id="planner-week-suggestion"><div aria-hidden="true"><span class="pm-skeleton pm-skeleton-line" style="width:65%"></span><span class="pm-skeleton pm-skeleton-line" style="width:45%"></span></div></div>
       </div>
       <div class="card">
         <div class="label" style="margin-bottom:8px">Próxima semana</div>
-        <div id="planner-next-week"></div>
+        <div id="planner-next-week"><div aria-hidden="true"><span class="pm-skeleton pm-skeleton-line" style="width:55%"></span><span class="pm-skeleton pm-skeleton-line" style="width:40%"></span></div></div>
       </div>
     </div>
 
@@ -2991,6 +3015,7 @@ document.addEventListener('touchend',e=>{
 
 // ==================== RENDER PLANNER ====================
 function renderPlanner() {
+  document.getElementById('sec-planner')?.removeAttribute('aria-busy');
   const now = new Date();
   now.setMonth(now.getMonth()+plannerOffset);
   const year = now.getFullYear(), month = now.getMonth();
@@ -5861,16 +5886,13 @@ async function sendCoach() {
 async function sendToCoach(userText) {
   if(!navigator.onLine) { await sendMock(userText); return; }
 
+  const systemPrompt = buildSystemPrompt();
+  // O bloco do plano sai do texto exibido, mas volta no histórico para o modelo
+  // conseguir ajustar ("troca a quinta").
+  const history = state.chatHistory.slice(-11, -1) // exclui a msg atual
+    .map(m=>m.plan ? {role:m.role, text:`${m.text}\n<plano>${JSON.stringify(m.plan)}</plano>`} : m);
+
   try {
-    // Montar prompt/histórico DENTRO do try: se buildSystemPrompt lançar
-    // aqui fora, o erro escapava sem mensagem no chat e sendCoach nunca
-    // reabilitava o input (typing eterno). Dentro, cai no mesmo erro
-    // claro de qualquer falha do proxy — nunca em sendMock.
-    const systemPrompt = buildSystemPrompt();
-    // O bloco do plano sai do texto exibido, mas volta no histórico para o modelo
-    // conseguir ajustar ("troca a quinta").
-    const history = state.chatHistory.slice(-11, -1) // exclui a msg atual
-      .map(m=>m.plan ? {role:m.role, text:`${m.text}\n<plano>${JSON.stringify(m.plan)}</plano>`} : m);
     const { reply } = await callCoachAI({ systemPrompt, history, userText });
     removeTypingIndicator();
     const {text, plan, hadBlock} = extractCoachPlan(reply);
@@ -7697,10 +7719,43 @@ async function uploadToCloud() {
   }
 }
 
+// ── Skeleton do sync inicial ────────────────────────────────────────────
+// Espera real: downloadFromCloud() após o login. Só agenda o skeleton se
+// ainda não há treinos locais (dispositivo novo/primeiro login — sem isso
+// o Dashboard mostraria um "vazio" enganoso enquanto a nuvem não chega) e
+// só exibe se o download passar de 400ms, para sync rápido não piscar
+// placeholder sobre dado local válido. Ao terminar (sucesso, erro ou
+// local-mais-novo), pmClearSyncSkeleton() re-renderiza e o skeleton some.
+let _pmSyncSkeletonTimer = null;
+let _pmSyncSkeletonShown = false;
+const PM_SKELETON_HTML = '<div aria-hidden="true"><span class="pm-skeleton pm-skeleton-line" style="width:35%"></span><span class="pm-skeleton pm-skeleton-title" style="width:70%"></span><span class="pm-skeleton pm-skeleton-line" style="width:50%"></span></div>';
+function pmScheduleSyncSkeleton() {
+  if (_pmSyncSkeletonTimer || _pmSyncSkeletonShown) return;
+  if (state.workouts && state.workouts.length > 0) return;
+  _pmSyncSkeletonTimer = setTimeout(() => {
+    _pmSyncSkeletonTimer = null;
+    _pmSyncSkeletonShown = true;
+    for (const id of ['db-exec-card', 'planner-week-suggestion', 'planner-next-week']) {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = PM_SKELETON_HTML;
+    }
+    document.getElementById('sec-dashboard')?.setAttribute('aria-busy', 'true');
+    document.getElementById('sec-planner')?.setAttribute('aria-busy', 'true');
+  }, 400);
+}
+function pmClearSyncSkeleton() {
+  if (_pmSyncSkeletonTimer) { clearTimeout(_pmSyncSkeletonTimer); _pmSyncSkeletonTimer = null; }
+  if (!_pmSyncSkeletonShown) return;
+  _pmSyncSkeletonShown = false;
+  renderDashboard();
+  renderPlanner();
+}
+
 async function downloadFromCloud() {
   // Anônimos nunca sincronizam — os dados ficam 100% locais (Security Sprint).
   if(!state.user || state.user.isAnonymous || !window._fbDb || !window._fbDoc || !window._fbGetDoc) return;
   setSyncStatus('syncing');
+  pmScheduleSyncSkeleton();
   try {
     const ref  = window._fbDoc(window._fbDb, 'users', state.user.uid);
     const snap = await window._fbGetDoc(ref);
@@ -7751,6 +7806,8 @@ async function downloadFromCloud() {
   } catch(e) {
     console.error('Download error:', e);
     setSyncStatus(navigator.onLine ? 'error' : 'offline');
+  } finally {
+    pmClearSyncSkeleton();
   }
 }
 
@@ -8631,6 +8688,7 @@ function initDesktopUI() {
 // v0.8.5: wrap renderDashboard to add desktop enhancements
 // NOTE: _originalRenderDashboard defined at line ~1766 as renderDashboardBase
 function renderDashboard() {
+  document.getElementById('sec-dashboard')?.removeAttribute('aria-busy');
   renderDashboardBase();
   updateSidebarCountdown();
   renderCycleCompletedCard(); // v0.9.3 (P0): Ciclo de Prova
