@@ -1162,7 +1162,8 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
           <button class="btn btn-ghost db-v2-add" onclick="openModal('modal-log')">+ TREINO</button>
         </div>
 
-        <div id="db-cycle-completed-card" class="card db-v2-cycle" style="display:none">
+        <div id="db-cycle-completed-card" class="card db-v2-cycle" style="display:none;position:relative">
+          <button type="button" aria-label="Dispensar aviso" title="Dispensar aviso" onclick="dismissCycleCompletedCard()" style="position:absolute;top:6px;right:6px;background:none;border:none;color:var(--text2);font-size:20px;line-height:1;cursor:pointer;padding:8px">×</button>
           <div style="font-size:24px;margin-bottom:6px">🏁</div>
           <div style="font-size:15px;font-weight:700;margin-bottom:4px;color:var(--teal)">Parabéns pela conclusão do ciclo.</div>
           <div style="font-family:var(--mono);font-size:11px;color:var(--text2);margin-bottom:14px" id="db-cycle-completed-sub">Sua prova já passou. Hora de fechar esse capítulo.</div>
@@ -8348,7 +8349,33 @@ function checkStrategyCycleCompletion() {
   return false;
 }
 
+// Ciclo obsoleto: já existe uma prova FUTURA configurada, diferente da
+// prova do ciclo guardado — o ciclo antigo foi superado por um novo
+// objetivo (ex.: ciclo de setembro concluído, prova atual em julho do
+// ano seguinte). Sem isso, o card de "ciclo concluído" ficava para
+// sempre, misturando o nome da prova nova com a data antiga. Reconstrói
+// o ciclo como ACTIVE a partir da config (mesmo formato da invalidação
+// de objetivo); idempotente, pois depois disso as datas coincidem.
+function reconcileStaleStrategyCycle() {
+  const sc = state.strategyCycle;
+  const cfgRaceDate = state.config?.raceDate || '';
+  if(!sc || !cfgRaceDate) return false;
+  if(cfgRaceDate > today() && cfgRaceDate !== sc.raceDate) {
+    state.strategyCycle = {
+      goalType:    state.config.goalType || '',
+      targetTime:  state.athleteProfile?.targetTime || '',
+      raceDate:    cfgRaceDate,
+      generatedAt: new Date().toISOString(),
+      status: 'ACTIVE'
+    };
+    save();
+    return true;
+  }
+  return false;
+}
+
 function renderCycleCompletedCard() {
+  reconcileStaleStrategyCycle();
   checkStrategyCycleCompletion();
   const card = document.getElementById('db-cycle-completed-card');
   if(!card) return;
@@ -8364,13 +8391,26 @@ function renderCycleCompletedCard() {
   }
 }
 
-// v0.9.3 (P1, stub): ainda não gera plano novo — apenas detecção de fim de
-// ciclo, conforme escopo desta versão. Os fluxos completos ficam para v0.9.4.
+// Dispensar o card: EXPIRED já existia no enum de status e não era
+// usado. checkStrategyCycleCompletion() só age em ACTIVE, então o card
+// não volta para este ciclo; um novo objetivo reconstrói o ciclo como
+// ACTIVE e o card volta a aparecer quando esse ciclo concluir.
+function dismissCycleCompletedCard() {
+  if(state.strategyCycle) {
+    state.strategyCycle.status = 'EXPIRED';
+    save();
+  }
+  renderCycleCompletedCard();
+}
+
+// v0.9.3 (P1, stub): registro de resultado ainda não gera fluxo completo.
+// "Criar novo objetivo" leva às configurações, onde a nova prova é
+// definida — salvar com data futura reconstrói o ciclo e some o card.
 function openCycleResultModal() {
   showToast('Registro de resultado chega em breve 🏅');
 }
 function startNewCycleGoal() {
-  showToast('Criação de novo objetivo chega em breve 🎯');
+  goTo('sec-settings');
 }
 
 function applyDashboardDesktopGrid() {
