@@ -35,63 +35,6 @@
   window._resolveAuthReady = null;
   window.authReady = new Promise(resolve => { window._resolveAuthReady = resolve; });
 </script>
-<script>
-// ── Handler global de erros (observabilidade sem Sentry) ─────────────────
-// Instalado no <head>, antes do módulo Firebase e do script principal,
-// para capturar também erros de boot. Só registra um JSON enxuto no
-// console (kind + nome/código categórico do erro — NUNCA message/stack,
-// que podem conter dado do usuário) e mostra UM toast genérico, com
-// proteções anti-loop/anti-flood:
-//   - reentrância: erro dentro do próprio handler não redispara o toast;
-//   - dedupe: mesma assinatura (kind+nome) em <60s não repete o toast;
-//   - throttle: no máximo 1 toast a cada 15s e 3 por sessão;
-//   - ruído conhecido (ResizeObserver, "Script error." de script
-//     cross-origin/extensão) não vira toast.
-// Não chama preventDefault(): o erro continua visível no console do
-// navegador exatamente como antes; aqui só somamos log + aviso amigável.
-window._pmGlobalErrorState = { lastToastAt: 0, toastCount: 0, lastSignature: '', lastSignatureAt: 0, handling: false };
-function pmHandleGlobalError(kind, err) {
-  const st = window._pmGlobalErrorState;
-  if (st.handling) return;
-  st.handling = true;
-  try {
-    const rawMessage = String((err && err.message) || '');
-    if (rawMessage.indexOf('ResizeObserver loop') !== -1) return;
-    const name = String((err && err.name) || 'Error').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64) || 'Error';
-    const rawCode = err && typeof err.code === 'string' ? err.code : '';
-    const errorCode = /^[A-Za-z0-9/_-]{1,64}$/.test(rawCode) ? rawCode : undefined;
-    const entry = { level: 'error', service: 'front', code: kind, name };
-    if (errorCode) entry.errorCode = errorCode;
-    console.error(JSON.stringify(entry));
-    // "Script error." sem detalhe (cross-origin/extensão): log acima basta,
-    // toast só assustaria sem dizer nada acionável.
-    if (rawMessage === 'Script error.' || rawMessage === 'Script error') return;
-    const now = Date.now();
-    const signature = kind + ':' + name + ':' + (errorCode || '');
-    if (signature === st.lastSignature && now - st.lastSignatureAt < 60000) return;
-    if (now - st.lastToastAt < 15000 || st.toastCount >= 3) return;
-    if (typeof window.showToast !== 'function' || !document.getElementById('toast')) return;
-    st.lastSignature = signature;
-    st.lastSignatureAt = now;
-    st.lastToastAt = now;
-    st.toastCount += 1;
-    window.showToast('Algo deu errado por aqui. Se persistir, recarregue a página.', 'error');
-  } catch (e) {
-    // Handler de erro nunca pode virar fonte de erro.
-  } finally {
-    st.handling = false;
-  }
-}
-window.addEventListener('error', function (event) {
-  // Erros de carregamento de recurso (img/script) têm target != window e
-  // não são erro de runtime do app — fora do escopo deste handler.
-  if (event && event.target && event.target !== window) return;
-  pmHandleGlobalError('GLOBAL_ERROR', event && (event.error || { message: event.message }));
-});
-window.addEventListener('unhandledrejection', function (event) {
-  pmHandleGlobalError('UNHANDLED_REJECTION', event && event.reason);
-});
-</script>
 <!-- Firebase SDK v10 modular via CDN -->
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
@@ -2158,7 +2101,77 @@ function migrateLegacyStravaTokens() {
     console.warn('[PM:Strava] Falha ao migrar tokens legados do Strava:', e.message);
   }
 }
+
+// ==================== SCHEMA / MIGRAÇÕES ====================
+// Versão do schema do documento do usuário (state local e doc
+// users/{uid} no Firestore — buildCloudPayload() carimba este valor).
+// Fica aqui, antes do state/load(), e não mais na seção de sync: load()
+// precisa dela no boot. NÃO inventar bump sem mudança real de formato:
+// quando o formato mudar, subir SCHEMA_VERSION e adicionar o passo
+// correspondente em SCHEMA_MIGRATIONS (chave = versão de DESTINO; o
+// passo migra de chave-1 para chave). Passos devem ser idempotentes
+// (rodar 2x = rodar 1x) e nunca apagar dados que não entendem.
+const SCHEMA_VERSION = 1;
+
+const SCHEMA_MIGRATIONS = {
+  // 0 -> 1: formaliza os backfills que já rodavam soltos em load()
+  // para states salvos antes de existir carimbo de versão (schemaVersion
+  // ausente = 0). Nenhuma mudança de formato nova — só os defaults que
+  // o app já assumia:
+  //   - athleteProfile.doesStrength: default de migração true (preserva
+  //     o comportamento legado de perfis pré-v0.9.3; o merge raso de
+  //     load() substituía o perfil inteiro e o campo sumia).
+  //   - coachMemory: normaliza para { summary, facts, updatedAt, version }
+  //     (states pré-Coach-Memory não têm o campo).
+  //   - strategyCycle: backfill para quem completou o onboarding antes
+  //     de a estrutura existir (senão a detecção de fim de ciclo nunca
+  //     rodaria nessas contas).
+  1: function migrateToV1(s) {
+    if(s.athleteProfile && typeof s.athleteProfile === 'object'
+       && s.athleteProfile.doesStrength === undefined) {
+      s.athleteProfile.doesStrength = true;
+    }
+    // normalizeCoachMemory é declaração de função no mesmo bloco de
+    // script (hoisting) — load() já a chamava daqui antes desta estrutura.
+    s.coachMemory = normalizeCoachMemory(s.coachMemory);
+    if(!s.strategyCycle && s.onboardingDone) {
+      s.strategyCycle = {
+        goalType: s.config?.goalType || '',
+        targetTime: s.athleteProfile?.targetTime || '',
+        raceDate: s.config?.raceDate || '',
+        generatedAt: s.athleteProfile?.updatedAt || new Date().toISOString(),
+        status: 'ACTIVE'
+      };
+    }
+  }
+};
+
+// Aplica os passos de SCHEMA_MIGRATIONS do schemaVersion gravado até
+// SCHEMA_VERSION, carimbando cada versão alcançada. Muta e retorna o
+// próprio objeto (state local ou documento baixado da nuvem).
+//   - schemaVersion ausente/inválido = 0 (dado pré-carimbo).
+//   - Versão FUTURA desconhecida (> SCHEMA_VERSION, ex.: app novo
+//     gravou e este é antigo): não mexe em nada nem rebaixa o carimbo —
+//     preserva os dados como estão; campos desconhecidos continuam no
+//     documento da nuvem porque o upload é merge:true só com os campos
+//     conhecidos.
+//   - Já na versão atual: no-op (os backfills rodaram antes do carimbo;
+//     quem relê dado antigo é load(), que tira a versão do dado lido).
+function migrateState(s) {
+  if(!s || typeof s !== 'object' || Array.isArray(s)) return s;
+  const version = (Number.isInteger(s.schemaVersion) && s.schemaVersion > 0)
+    ? s.schemaVersion : 0;
+  if(version >= SCHEMA_VERSION) return s;
+  for(let v = version + 1; v <= SCHEMA_VERSION; v++) {
+    const step = SCHEMA_MIGRATIONS[v];
+    if(typeof step === 'function') step(s);
+    s.schemaVersion = v;
+  }
+  return s;
+}
+
 let state = {
+  schemaVersion: 0, // carimbado por migrateState() em load(); 0 = ainda não migrado nesta sessão
   updatedAt: null, // v0.9.2.2 (P0): timestamp da última alteração local — usado para evitar que dados antigos da nuvem sobrescrevam dados locais mais recentes
   config: { raceDate:'', raceName:'Maratona', monthGoal:0, weekGoal:0, scaleStart:'', name:'', weight:0, height:0, goalType:'', workSchedule:'', customWorkDays:[] },
   workouts: [],
@@ -2244,39 +2257,20 @@ function load() {
   // Try UID-scoped key first, fall back to legacy for unauthenticated / first load
   const uidKey = state.user?.uid ? `pacemaker_${state.user.uid}` : null;
   const raw = (uidKey && localStorage.getItem(uidKey)) || localStorage.getItem(DB_KEY_LEGACY);
-  if(raw) { try { state = {...state, ...JSON.parse(raw)}; } catch(e){} }
+  let saved = null;
+  if(raw) { try { saved = JSON.parse(raw); state = {...state, ...saved}; } catch(e){} }
 
-  // v0.9.3 (P0) — MIGRAÇÃO: o merge acima é raso (shallow spread), então se o
-  // dado salvo já tinha um objeto athleteProfile (perfis antigos, pré-v0.9.3),
-  // ele substitui o default por completo — inclusive removendo doesStrength
-  // (que nem existia antes). Sem isso, state.athleteProfile.doesStrength viraria
-  // undefined para todo usuário existente, e o Planner trataria isso como "sem
-  // musculação" — uma mudança de comportamento silenciosa que não foi pedida.
-  // Backfill explícito: preserva o comportamento legado (musculação assumida).
-  if(state.athleteProfile && state.athleteProfile.doesStrength === undefined) {
-    state.athleteProfile.doesStrength = true;
+  // Migrações versionadas (ver SCHEMA_MIGRATIONS): os backfills que antes
+  // rodavam soltos aqui (doesStrength, coachMemory, strategyCycle) são o
+  // passo 0->1. A versão sai do dado LIDO, não do state em memória:
+  // load() roda no boot e de novo quando a auth resolve, e a segunda
+  // leitura pode trazer um state antigo (sem carimbo) por cima de um já
+  // migrado em memória — o merge raso trocaria athleteProfile/coachMemory
+  // pelos antigos, e confiar no carimbo em memória pularia os backfills.
+  if(saved && typeof saved === 'object') {
+    state.schemaVersion = Number.isInteger(saved.schemaVersion) ? saved.schemaVersion : 0;
   }
-
-  // Coach Memory: states salvos antes da feature não têm coachMemory (ou
-  // têm formato parcial) — normaliza para a estrutura completa sem perder
-  // o que já existir. normalizeCoachMemory é declaração de função no mesmo
-  // bloco de script (hoisting), então pode ser chamada daqui.
-  state.coachMemory = normalizeCoachMemory(state.coachMemory);
-
-  // v0.9.3 (P0) — MIGRAÇÃO: backfill de strategyCycle para usuários que já
-  // completaram o onboarding em versões anteriores (a estrutura não existia).
-  // Sem isso, checkStrategyCycleCompletion() nunca teria nada para verificar
-  // em contas já existentes — a detecção de fim de ciclo só funcionaria para
-  // quem fizer onboarding a partir de agora.
-  if(!state.strategyCycle && state.onboardingDone) {
-    state.strategyCycle = {
-      goalType: state.config.goalType || '',
-      targetTime: state.athleteProfile?.targetTime || '',
-      raceDate: state.config.raceDate || '',
-      generatedAt: state.athleteProfile?.updatedAt || new Date().toISOString(),
-      status: 'ACTIVE'
-    };
-  }
+  migrateState(state);
 }
 
 // ==================== NAV ====================
@@ -5918,16 +5912,13 @@ async function sendCoach() {
 async function sendToCoach(userText) {
   if(!navigator.onLine) { await sendMock(userText); return; }
 
+  const systemPrompt = buildSystemPrompt();
+  // O bloco do plano sai do texto exibido, mas volta no histórico para o modelo
+  // conseguir ajustar ("troca a quinta").
+  const history = state.chatHistory.slice(-11, -1) // exclui a msg atual
+    .map(m=>m.plan ? {role:m.role, text:`${m.text}\n<plano>${JSON.stringify(m.plan)}</plano>`} : m);
+
   try {
-    // Montar prompt/histórico DENTRO do try: se buildSystemPrompt lançar
-    // aqui fora, o erro escapava sem mensagem no chat e sendCoach nunca
-    // reabilitava o input (typing eterno). Dentro, cai no mesmo erro
-    // claro de qualquer falha do proxy — nunca em sendMock.
-    const systemPrompt = buildSystemPrompt();
-    // O bloco do plano sai do texto exibido, mas volta no histórico para o modelo
-    // conseguir ajustar ("troca a quinta").
-    const history = state.chatHistory.slice(-11, -1) // exclui a msg atual
-      .map(m=>m.plan ? {role:m.role, text:`${m.text}\n<plano>${JSON.stringify(m.plan)}</plano>`} : m);
     const { reply } = await callCoachAI({ systemPrompt, history, userText });
     removeTypingIndicator();
     const {text, plan, hadBlock} = extractCoachPlan(reply);
@@ -7578,7 +7569,8 @@ function workoutEventDescription(w) {
 }
 
 // ==================== FIREBASE CLOUD SYNC ====================
-const SCHEMA_VERSION = 1;
+// SCHEMA_VERSION e migrateState() ficam na seção SCHEMA / MIGRAÇÕES,
+// antes do state (load() precisa deles no boot).
 let _syncStatus = 'idle'; // 'idle' | 'syncing' | 'synced' | 'offline' | 'error'
 
 function setSyncStatus(status, msg) {
@@ -7712,7 +7704,9 @@ function renderSyncIndicator() {
 function buildCloudPayload() {
   // Security Sprint: a chave Gemini NÃO vai mais para a nuvem.
   return {
-    schemaVersion: SCHEMA_VERSION,
+    // Nunca rebaixa o carimbo: se os dados vieram de um app mais novo
+    // (schemaVersion futura), o upload deste app preserva a versão deles.
+    schemaVersion: Math.max(SCHEMA_VERSION, state.schemaVersion || 0),
     // v0.9.2.2 (P0): usa o timestamp da última mudança LOCAL (carimbado em save()),
     // não um timestamp novo gerado agora — assim o valor enviado reflete a real
     // idade dos dados, permitindo comparação confiável em downloadFromCloud().
@@ -7762,7 +7756,11 @@ async function downloadFromCloud() {
     const ref  = window._fbDoc(window._fbDb, 'users', state.user.uid);
     const snap = await window._fbGetDoc(ref);
     if(snap.exists()) {
-      const data = snap.data();
+      // Migra o documento baixado antes de aplicar (doc antigo sem
+      // carimbo = v0: backfills de doesStrength/coachMemory; doc de
+      // versão futura: preservado como está, campos desconhecidos são
+      // ignorados aqui e continuam na nuvem via upload merge:true).
+      const data = migrateState(snap.data());
 
       // v0.9.2.2 (P0) — CAUSA RAIZ do "planejamento desaparece no logout/login":
       // downloadFromCloud() sobrescrevia state.workouts/config incondicionalmente
@@ -7792,6 +7790,12 @@ async function downloadFromCloud() {
       if(data.aiStrategy)     state.aiStrategy     = data.aiStrategy; // v0.9.2
       if(data.weeklyTargets)  state.weeklyTargets  = data.weeklyTargets; // v1.0 (Commit E)
       if(data.updatedAt)      state.updatedAt      = data.updatedAt;  // v0.9.2.2: sincroniza o marcador local com a nuvem aplicada
+      // Carimbo: nunca rebaixa (doc de versão futura mantém o marcador
+      // local na versão dele, mesmo este app só entendendo até SCHEMA_VERSION).
+      if(Number.isInteger(data.schemaVersion)
+         && data.schemaVersion > (state.schemaVersion || 0)) {
+        state.schemaVersion = data.schemaVersion;
+      }
       // Restore Strava config so Client ID appears on new devices
       if(data.stravaConfig)   state.stravaConfig   = { ...state.stravaConfig,   ...data.stravaConfig   };
       // Also restore Client ID to UID-scoped localStorage so Strava functions find it
@@ -7850,6 +7854,10 @@ function checkMigration() {
   if(choice) {
     // Merge legacy into current state, save under UID key, then upload
     state = { ...state, ...legacyState, user: state.user };
+    // Dado legado pode ser pré-carimbo: versão sai dele, não da memória.
+    state.schemaVersion = Number.isInteger(legacyState.schemaVersion)
+      ? legacyState.schemaVersion : 0;
+    migrateState(state);
     localStorage.setItem(uidKey, JSON.stringify(state));
     // Clean up legacy key after successful migration
     uploadToCloud().then(() => {
