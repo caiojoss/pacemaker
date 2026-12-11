@@ -49,6 +49,13 @@
 //     cross-origin/extensão) não vira toast.
 // Não chama preventDefault(): o erro continua visível no console do
 // navegador exatamente como antes; aqui só somamos log + aviso amigável.
+// Identificação de release no front (issue #14): sem build, a versão é
+// a do CHANGELOG/package.json, atualizada a cada release (ver
+// docs/release-process.md). O hostname distingue produção de Preview
+// sem coletar dado pessoal. Espelha release/env dos logs do proxy.
+window._pmRelease = '1.0.0';
+window._pmEnv = /pacemaker-hazel\.vercel\.app$/.test(location.hostname) ? 'production'
+  : (/\.vercel\.app$/.test(location.hostname) ? 'preview' : 'local');
 window._pmGlobalErrorState = { lastToastAt: 0, toastCount: 0, lastSignature: '', lastSignatureAt: 0, handling: false };
 function pmHandleGlobalError(kind, err) {
   const st = window._pmGlobalErrorState;
@@ -60,7 +67,7 @@ function pmHandleGlobalError(kind, err) {
     const name = String((err && err.name) || 'Error').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64) || 'Error';
     const rawCode = err && typeof err.code === 'string' ? err.code : '';
     const errorCode = /^[A-Za-z0-9/_-]{1,64}$/.test(rawCode) ? rawCode : undefined;
-    const entry = { level: 'error', service: 'front', code: kind, name };
+    const entry = { level: 'error', service: 'front', code: kind, name, release: window._pmRelease || 'local', env: window._pmEnv || 'local' };
     if (errorCode) entry.errorCode = errorCode;
     console.error(JSON.stringify(entry));
     // "Script error." sem detalhe (cross-origin/extensão): log acima basta,

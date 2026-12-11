@@ -5,11 +5,16 @@
 // externa e sem serviço de observabilidade: a Vercel coleta stdout/stderr
 // e o JSON permite filtrar por nível/código nos logs da função.
 //
-// Formato: { ts, level, service, code, ...camposSeguros }
+// Formato: { ts, level, service, code, release, env, ...camposSeguros }
 //   ts      — ISO 8601 (UTC)
 //   level   — 'info' | 'warn' | 'error'
 //   service — 'gemini/generate' | 'strava/token'
 //   code    — código estável do evento (ex.: UPSTREAM_UNAVAILABLE)
+//   release — commit curto do deploy (VERCEL_GIT_COMMIT_SHA, 7 chars)
+//             ou 'local' fora da Vercel — issue #14: correlacionar
+//             erro com a versão que estava no ar, sem dado pessoal.
+//   env     — VERCEL_ENV ('production' | 'preview' | 'development')
+//             ou 'local'. Nunca vem do chamador: é lido do ambiente.
 //
 // Privacidade (regra dura): NUNCA logar PII, segredo ou conteúdo do
 // usuário — nada de uid, e-mail, nome, texto da mensagem, prompt,
@@ -47,6 +52,18 @@ function sanitizeFields(fields) {
   return out;
 }
 
+// Identificação de release lida do ambiente da Vercel (variáveis de
+// sistema injetadas no deploy). Fora da Vercel (dev/teste) cai para
+// 'local'. Só o SHA curto: identifica o deploy sem expor nada sensível.
+function getRelease(env) {
+  const e = env || process.env;
+  const sha = typeof e.VERCEL_GIT_COMMIT_SHA === 'string' ? e.VERCEL_GIT_COMMIT_SHA.trim() : '';
+  const release = /^[0-9a-f]{7,40}$/i.test(sha) ? sha.slice(0, 7).toLowerCase() : 'local';
+  const rawEnv = typeof e.VERCEL_ENV === 'string' ? e.VERCEL_ENV.trim().toLowerCase() : '';
+  const envName = ['production', 'preview', 'development'].includes(rawEnv) ? rawEnv : 'local';
+  return { release, env: envName };
+}
+
 function logEvent(level, service, code, fields) {
   const safeLevel = ['info', 'warn', 'error'].includes(level) ? level : 'info';
   const entry = {
@@ -54,6 +71,7 @@ function logEvent(level, service, code, fields) {
     level: safeLevel,
     service: String(service || 'unknown').slice(0, MAX_STRING),
     code: String(code || 'UNKNOWN').slice(0, MAX_STRING),
+    ...getRelease(),
     ...sanitizeFields(fields),
   };
   // console.error/warn vão para stderr, info para stdout — a Vercel
@@ -63,4 +81,4 @@ function logEvent(level, service, code, fields) {
   return entry;
 }
 
-module.exports = { logEvent, sanitizeFields };
+module.exports = { logEvent, sanitizeFields, getRelease };
