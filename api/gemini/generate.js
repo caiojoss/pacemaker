@@ -51,12 +51,13 @@
 // documento `usage/{uid}` com { day: 'YYYY-MM-DD', count: N }. O proxy lê
 // antes da chamada e grava depois de uma resposta válida. As regras em
 // firestore.rules só permitem ao dono criar com count==1 e atualizar
-// incrementando de 1 em 1 (ou resetando para 1 quando o dia muda) —
-// ninguém consegue zerar a própria cota por baixo. Limitação conhecida:
-// um usuário determinado pode reescrever o próprio doc `usage/{uid}`
-// direto no Firestore e driblar o contador; o limite em memória (segunda
-// camada) e o App Check mitigam, mas a aplicação rígida exigiria Admin
-// SDK. O contador global continua em memória (best-effort): um doc
+// incrementando de 1 em 1 (ou resetando para 1 quando o dia muda), e
+// rejeitam day no futuro — ninguém consegue zerar a própria cota por
+// baixo nem matar o contador gravando um dia futuro (o proxy também
+// trata doc com dia futuro como limite atingido). A janela diária é
+// America/Sao_Paulo. Limitação conhecida: sem Admin SDK o contador não
+// é à prova de adulteração total; o limite em memória (segunda camada)
+// e o App Check mitigam. O contador global continua em memória (best-effort): um doc
 // global editável por qualquer usuário autenticado seria um vetor de DoS
 // (qualquer um poderia inflar o contador e derrubar o Coach para todos).
 //
@@ -148,8 +149,19 @@ function setCorsHeaders(req, res) {
 // em memória continua como segunda camada e o global continua só aqui.
 const _usage = new Map();
 
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
+// Janela diária em America/Sao_Paulo (antes era UTC: o "dia" virava às
+// 21h de Brasília). Docs antigos gravados com dia UTC fazem rollover
+// normalmente — dia passado reseta a contagem para 1 no bump.
+const _dayPartsFmt = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Sao_Paulo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+function todayKey(now = new Date()) {
+  const parts = {};
+  for (const p of _dayPartsFmt.formatToParts(now)) parts[p.type] = p.value;
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 function usageCount(key) {
@@ -245,6 +257,17 @@ async function checkUserUsagePersistent(idToken, uid, limit) {
     return null;
   }
   const today = todayKey();
+  if (current && current.day > today) {
+    // Dia futuro no doc: usuário legítimo nunca tem isso (o proxy só
+    // grava hoje ou dias passados). É o bypass clássico — gravar um dia
+    // futuro direto no Firestore para o contador nunca reconhecer o doc
+    // como de hoje. Fail-closed SÓ neste caso anômalo: trata como limite
+    // atingido em vez de uso zero. Falha de rede/Firestore continua
+    // fail-open (retorno null acima). As rules também rejeitam escrita
+    // com dia futuro — defesa em profundidade.
+    console.warn('[gemini/generate] usage com dia futuro (anômalo):', uid, current.day);
+    return { limited: true, current };
+  }
   if (current && current.day === today && current.count >= limit) {
     return { limited: true, current };
   }
@@ -790,3 +813,6 @@ module.exports = async function handler(req, res) {
     usage: data.usageMetadata || undefined,
   });
 };
+
+// Exposto só para os testes (janela diária em America/Sao_Paulo).
+module.exports.todayKey = todayKey;
