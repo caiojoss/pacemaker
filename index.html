@@ -2106,6 +2106,10 @@ let state = {
   config: { raceDate:'', raceName:'Maratona', monthGoal:0, weekGoal:0, scaleStart:'', name:'', weight:0, height:0, goalType:'', workSchedule:'', customWorkDays:[] },
   workouts: [],
   chatHistory: [],
+  // Coach Memory (fases 1-2): resumo contínuo + fatos duráveis extraídos
+  // da conversa com o Coach. Sincroniza no Firestore (usuário logado);
+  // anônimo fica só local, como o resto do state. Ver seção COACH MEMORY.
+  coachMemory: { summary: '', facts: [], updatedAt: '', version: 1 },
   athleteProfile: {
     goal: '',
     targetTime: '',
@@ -2195,6 +2199,12 @@ function load() {
   if(state.athleteProfile && state.athleteProfile.doesStrength === undefined) {
     state.athleteProfile.doesStrength = true;
   }
+
+  // Coach Memory: states salvos antes da feature não têm coachMemory (ou
+  // têm formato parcial) — normaliza para a estrutura completa sem perder
+  // o que já existir. normalizeCoachMemory é declaração de função no mesmo
+  // bloco de script (hoisting), então pode ser chamada daqui.
+  state.coachMemory = normalizeCoachMemory(state.coachMemory);
 
   // v0.9.3 (P0) — MIGRAÇÃO: backfill de strategyCycle para usuários que já
   // completaram o onboarding em versões anteriores (a estrutura não existia).
@@ -3940,7 +3950,7 @@ function buildSystemPrompt() {
     ? `\nESTRATÉGIA INICIAL (gerada por IA em ${state.aiStrategy.generatedAt?.slice(0,10)||'?'}):\n- Volume base: ${state.aiStrategy.weeklyVolume}km/sem · Sessões: ${state.aiStrategy.sessions} · Longão: ${state.aiStrategy.longRun}km\n- Raciocínio: ${state.aiStrategy.rationale}\n- IMPORTANTE: Mantenha consistência com esta estratégia ao sugerir planos. O Planner usa a mesma lógica.`
     : '';
 
-  return `Você é o Coach AI do Pacemaker, treinador pessoal de corrida e musculação de ${c.athleteName}.
+  const basePrompt = `Você é o Coach AI do Pacemaker, treinador pessoal de corrida e musculação de ${c.athleteName}.
 
 PERFIL DO ATLETA:
 - Objetivo: ${goalLabel}
@@ -3951,7 +3961,7 @@ ${raceLine}
 - Lesões/Histórico: ${p.injuryHistory || 'não informado'}
 - Observações do atleta: ${p.notes || 'nenhuma observação'}
 ${strategyBlock}
-CALENDÁRIO REAL DA SEMANA EM PLANEJAMENTO — fonte: isWorkDay(), já calculado pelo sistema.
+__COACH_MEMORY_BLOCK__CALENDÁRIO REAL DA SEMANA EM PLANEJAMENTO — fonte: isWorkDay(), já calculado pelo sistema.
 NUNCA infira ou recalcule trabalho/folga a partir do tipo de escala (ex: "2x2") — use exatamente os
 dias abaixo, tal como estão, mesmo que pareçam não seguir um padrão simples de alternância:
 ${c.weekScheduleText}
@@ -4030,6 +4040,13 @@ de forma vaga.
 - Dashboard: visão geral — km da semana/mês/total, execução planejado vs. realizado, contagem regressiva para a prova.
 - Histórico: lista de todos os treinos registrados, editável.
 Se o atleta perguntar algo sobre o app que não está descrito aqui, seja honesto e diga que não tem certeza, em vez de inventar um caminho de menu.`;
+  // Coach Memory entra com orçamento dinâmico: o proxy rejeita
+  // systemPrompt > 8.000 caracteres (MAX_SYSTEM_PROMPT) e o prompt base
+  // já ocupa a maior parte disso — o bloco de memória usa só o espaço que
+  // sobra (teto próprio de 2.000) e some se não houver folga. Memória
+  // nunca pode quebrar a chamada do Coach.
+  const memoryBudget = 7800 - (basePrompt.length - '__COACH_MEMORY_BLOCK__'.length);
+  return basePrompt.replace('__COACH_MEMORY_BLOCK__', buildCoachMemoryBlock(memoryBudget));
 }
 
 // ==================== SEND TO GEMINI ====================
@@ -5813,6 +5830,10 @@ async function sendToCoach(userText) {
     state.chatHistory.push(msg);
     if(state.chatHistory.length>60) state.chatHistory=state.chatHistory.slice(-60);
     save(); renderChatMsgs();
+    // Coach Memory (fases 1-2): captura em segundo plano, best-effort —
+    // nunca bloqueia nem quebra a resposta já exibida. Sem await de
+    // propósito; captureCoachMemory trata os próprios erros.
+    captureCoachMemory(userText, text);
     // Auto-open inteligente (refina a #41): o modal só abre sozinho quando
     // há algo para decidir — semana ainda não planejada, ou plano diferente
     // do salvo (sugestão de mudança). Semana já planejada com plano igual:
@@ -5935,6 +5956,233 @@ async function callGeminiViaProxy({ systemPrompt, history, userText, model, temp
   const err = new Error(friendly);
   err.handled = true;
   throw err;
+}
+
+// ════════════════════════════════════════════════════════════════
+// COACH MEMORY — fases 1 (modelo/prompt/sync) e 2 (captura)
+// ════════════════════════════════════════════════════════════════
+// Reimplementação do PR #30 adaptada ao proxy-only: o código original
+// ficou numa branch antiga e não entrou na main; aqui a captura usa o
+// mesmo caminho único callGeminiViaProxy() (ID Token + App Check).
+//
+// Fase 1: state.coachMemory { summary, facts[], updatedAt, version } —
+// sincronizado no Firestore via buildCloudPayload()/downloadFromCloud()
+// (usuário logado; anônimo fica local) e injetado no buildSystemPrompt()
+// como bloco "MEMÓRIA DO COACH" com teto de 2.000 caracteres E orçamento
+// dinâmico (o proxy rejeita systemPrompt > 8.000 — ver buildSystemPrompt).
+//
+// Fase 2: captura best-effort em segundo plano após cada resposta do
+// Coach (captureCoachMemory, sem await no sendToCoach):
+//   a) resumo contínuo: chatHistory > 40 → resume as 15 mensagens mais
+//      antigas via proxy, mescla com o resumo existente e remove as
+//      mensagens resumidas. Auto-limitante (só redispara 15 msgs depois).
+//   b) extração de fatos duráveis da última troca, SOMENTE quando a
+//      mensagem do atleta passa no gate de sinais (shouldExtractCoachFacts).
+//
+// COTA: cada captura é uma chamada ao proxy e conta no limite diário por
+// usuário (default 50/dia) e no global (default 1000/dia). Extrair fato
+// a cada mensagem dobraria o consumo e cortaria pela metade as mensagens
+// úteis do atleta — por isso o gate heurístico: sem sinal de fato durável
+// na mensagem, nenhuma chamada extra. O resumo é raro por construção.
+// Erros de captura (429, rede, JSON inválido) só geram console.warn:
+// memória nunca quebra o chat nem consome a resposta já entregue.
+//
+// Fatos/resumo vêm da conversa do próprio atleta e voltam ao prompt dele
+// mesmo — ainda assim, textos são achatados (sem quebras de linha) e
+// truncados na normalização, para o bloco ficar previsível em tamanho.
+const COACH_MEMORY_MAX_FACTS = 30;
+const COACH_MEMORY_BLOCK_MAX = 2000;
+const COACH_MEMORY_SUMMARY_MAX = 1500;
+const COACH_MEMORY_FACT_MAX = 300;
+const COACH_MEMORY_SUMMARY_TRIGGER = 40;
+const COACH_MEMORY_SUMMARY_BATCH = 15;
+let _coachMemoryCaptureRunning = false;
+
+function normalizeFactKey(text) {
+  return String(text || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function normalizeCoachMemory(raw) {
+  const empty = { summary: '', facts: [], updatedAt: '', version: 1 };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return empty;
+  const summary = typeof raw.summary === 'string'
+    ? raw.summary.replace(/\s+/g, ' ').trim().slice(0, COACH_MEMORY_SUMMARY_MAX)
+    : '';
+  const seen = new Set();
+  const facts = [];
+  if (Array.isArray(raw.facts)) {
+    for (const f of raw.facts) {
+      if (!f || typeof f !== 'object' || typeof f.text !== 'string') continue;
+      const text = f.text.replace(/\s+/g, ' ').trim().slice(0, COACH_MEMORY_FACT_MAX);
+      if (!text) continue;
+      const key = normalizeFactKey(text);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      facts.push({
+        text,
+        source: typeof f.source === 'string' && f.source ? f.source : 'chat',
+        createdAt: typeof f.createdAt === 'string' ? f.createdAt : ''
+      });
+    }
+  }
+  return {
+    summary,
+    facts: facts.slice(-COACH_MEMORY_MAX_FACTS),
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+    version: 1
+  };
+}
+
+function getCoachMemory() {
+  state.coachMemory = normalizeCoachMemory(state.coachMemory);
+  return state.coachMemory;
+}
+
+function buildCoachMemoryBlock(budget) {
+  const mem = getCoachMemory();
+  if (!mem.summary && mem.facts.length === 0) return '';
+  const cap = Math.min(
+    COACH_MEMORY_BLOCK_MAX,
+    typeof budget === 'number' && Number.isFinite(budget) ? Math.floor(budget) : COACH_MEMORY_BLOCK_MAX
+  );
+  // Sem folga mínima, a memória cede: o prompt base é mais importante.
+  if (cap < 200) return '';
+  const header = 'MEMÓRIA DO COACH (conversas anteriores com este atleta — use como contexto, sem citar que é uma "memória"):\n';
+  let block = header;
+  if (mem.summary) block += `- Resumo: ${mem.summary}\n`;
+  for (const f of mem.facts) block += `- ${f.text}\n`;
+  block += '\n';
+  if (block.length <= cap) return block;
+  // Estourou: corta no limite preservando o cabeçalho e marcando o corte.
+  return block.slice(0, cap - 2).trimEnd() + '…\n';
+}
+
+function mergeCoachFacts(existing, newTexts, nowIso) {
+  const mem = normalizeCoachMemory({ summary: '', facts: existing || [] });
+  const seen = new Set(mem.facts.map(f => normalizeFactKey(f.text)));
+  let added = 0;
+  for (const raw of (Array.isArray(newTexts) ? newTexts : [])) {
+    if (typeof raw !== 'string') continue;
+    const text = raw.replace(/\s+/g, ' ').trim().slice(0, COACH_MEMORY_FACT_MAX);
+    if (!text) continue;
+    const key = normalizeFactKey(text);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    mem.facts.push({ text, source: 'chat', createdAt: nowIso || '' });
+    added++;
+  }
+  return { facts: mem.facts.slice(-COACH_MEMORY_MAX_FACTS), added };
+}
+
+// Gate de cota da extração: só vale gastar uma chamada do proxy quando a
+// mensagem do atleta tem sinal de fato durável (dor/lesão, preferência,
+// rotina/limitação, pedido explícito de memória). Conversa comum sobre o
+// treino do dia não dispara extração. Heurística pt-BR sem acento.
+const COACH_FACT_SIGNAL_PATTERNS = [
+  /\b(dor|dores|doendo|lesao|lesoes|machuc|fratura|cirurgia|tendinite|fascite|canelite|inflama|inchad|estiramento|torci|torcao)\b/,
+  /\b(joelho|tornozelo|panturrilha|aquiles|quadril|lombar|coluna|ombro|pe|pes|canela|coxa|gluteo)\b.*\b(dor|doendo|machuc|incomod|lesao|problema)\b/,
+  /\b(prefiro|preferencia|nao gosto|odeio|adoro|detesto|evito|nao corro|nao treino|so corro|so treino)\b/,
+  /\b(lembra que|anota|guarda isso|nao esquece|tenha em mente)\b/,
+  /\b(so consigo|nao consigo|so posso|nao posso|limitacao|restricao|medico|fisioterapia|remedio|medicamento)\b/,
+  /\b(trabalho|escala|folga|turno|plantao|filho|filha|bebe|gravidez|viagem|viajo|mudanca|mudei)\b.*\b(agora|novo|nova|mudou|passei|comecei|vou)\b/,
+  /\b(agora|passei a|comecei a|parei de|deixei de)\b.*\b(trabalhar|treinar|correr|academia|musculacao)\b/
+];
+
+function shouldExtractCoachFacts(userText) {
+  if (typeof userText !== 'string' || userText.trim().length < 8) return false;
+  const t = normalizeFactKey(userText);
+  return COACH_FACT_SIGNAL_PATTERNS.some(re => re.test(t));
+}
+
+function parseCoachFactsReply(reply) {
+  if (typeof reply !== 'string') return [];
+  const cleaned = reply.replace(/```(?:json)?/gi, '').trim();
+  const start = cleaned.indexOf('[');
+  const end = cleaned.lastIndexOf(']');
+  if (start === -1 || end <= start) return [];
+  try {
+    const parsed = JSON.parse(cleaned.slice(start, end + 1));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(x => typeof x === 'string' && x.trim());
+  } catch (e) {
+    return [];
+  }
+}
+
+async function maybeSummarizeCoachHistory() {
+  if (!Array.isArray(state.chatHistory) || state.chatHistory.length <= COACH_MEMORY_SUMMARY_TRIGGER) return false;
+  const batch = state.chatHistory.slice(0, COACH_MEMORY_SUMMARY_BATCH);
+  const mem = getCoachMemory();
+  const transcript = batch
+    .map(m => `${m.role === 'coach' ? 'Coach' : 'Atleta'}: ${String(m.text || '').replace(/\s+/g, ' ').slice(0, 500)}`)
+    .join('\n')
+    .slice(0, 3200);
+  const prompt = 'Você mantém a memória de longo prazo de um coach de corrida sobre um atleta.\n'
+    + (mem.summary ? `Resumo atual:\n${mem.summary}\n\n` : '')
+    + `Trecho antigo da conversa:\n${transcript}\n\n`
+    + 'Escreva um resumo atualizado e enxuto (máximo ~1200 caracteres, português brasileiro, '
+    + 'terceira pessoa) mesclando o resumo atual com o que for durável do trecho: objetivos, '
+    + 'dores/lesões, preferências, rotina, decisões e evolução relevante. Descarte conversa '
+    + 'passageira. Responda SOMENTE com o texto do resumo, sem título nem comentários.';
+  const { reply } = await callGeminiViaProxy({
+    systemPrompt: '', history: [], userText: prompt, temperature: 0.3, maxOutputTokens: 1024
+  });
+  const summary = String(reply || '').replace(/\s+/g, ' ').trim().slice(0, COACH_MEMORY_SUMMARY_MAX);
+  if (!summary) return false;
+  // A conversa pode ter mudado durante a chamada (limpeza, novo login):
+  // só remove o lote se ele ainda for exatamente o início do histórico.
+  const headIntact = state.chatHistory.length >= batch.length
+    && state.chatHistory[0] === batch[0]
+    && state.chatHistory[batch.length - 1] === batch[batch.length - 1];
+  mem.summary = summary;
+  mem.updatedAt = new Date().toISOString();
+  state.coachMemory = mem;
+  if (headIntact) state.chatHistory = state.chatHistory.slice(batch.length);
+  save();
+  return true;
+}
+
+async function maybeExtractCoachFacts(userText, coachText) {
+  if (!shouldExtractCoachFacts(userText)) return false;
+  const prompt = 'Extraia fatos DURÁVEIS sobre o atleta a partir da mensagem dele abaixo '
+    + '(preferências, dores/lesões, limitações, rotina, restrições, decisões de longo prazo). '
+    + 'Ignore o que for passageiro (treino de hoje, cansaço do momento, perguntas). '
+    + 'Responda SOMENTE com um array JSON de strings curtas em português brasileiro, '
+    + 'terceira pessoa, máximo 3 itens. Se não houver fato durável, responda [].\n\n'
+    + `Mensagem do atleta: ${String(userText).slice(0, 1500)}\n`
+    + `Resposta do coach (contexto): ${String(coachText || '').slice(0, 800)}`;
+  const { reply } = await callGeminiViaProxy({
+    systemPrompt: '', history: [], userText: prompt, temperature: 0.2, maxOutputTokens: 512
+  });
+  const texts = parseCoachFactsReply(reply).slice(0, 3);
+  if (texts.length === 0) return false;
+  const mem = getCoachMemory();
+  const merged = mergeCoachFacts(mem.facts, texts, new Date().toISOString());
+  if (merged.added === 0) return false;
+  mem.facts = merged.facts;
+  mem.updatedAt = new Date().toISOString();
+  state.coachMemory = mem;
+  save();
+  return true;
+}
+
+async function captureCoachMemory(userText, coachText) {
+  if (_coachMemoryCaptureRunning) return;
+  _coachMemoryCaptureRunning = true;
+  try {
+    await maybeSummarizeCoachHistory();
+  } catch (e) {
+    console.warn('[coach-memory] Resumo falhou (ignorado):', e.message);
+  }
+  try {
+    await maybeExtractCoachFacts(userText, coachText);
+  } catch (e) {
+    console.warn('[coach-memory] Extração de fatos falhou (ignorado):', e.message);
+  } finally {
+    _coachMemoryCaptureRunning = false;
+  }
 }
 
 async function sendMock(text) {
@@ -6226,6 +6474,9 @@ function saveAthleteMemory() {
 
 function clearData() {
   state.workouts = []; state.chatHistory = [];
+  // Coach Memory deriva da conversa: apagar os dados apaga a memória
+  // também, senão o resumo/fatos ressuscitariam no prompt e no sync.
+  state.coachMemory = { summary: '', facts: [], updatedAt: '', version: 1 };
   save(); showToast('Treinos apagados'); renderDashboard(); renderLog();
 }
 
@@ -7360,6 +7611,7 @@ function buildCloudPayload() {
     athleteProfile: state.athleteProfile,
     stravaConfig: state.stravaConfig,  // clientId + connected flag + athlete meta (no tokens)
     chatHistory: state.chatHistory, // Sync chat history across devices
+    coachMemory: getCoachMemory(), // Coach Memory: resumo + fatos (normalizado)
     onboardingDone: state.onboardingDone || false, // v0.9.0
     aiStrategy: state.aiStrategy || null, // v0.9.2
     weeklyTargets: state.weeklyTargets || {} // v1.0 (Commit E)
@@ -7424,6 +7676,7 @@ async function downloadFromCloud() {
       if(data.workouts)       state.workouts       = data.workouts;
       if(data.athleteProfile) state.athleteProfile = { ...state.athleteProfile, ...data.athleteProfile };
       if(data.chatHistory)    state.chatHistory    = data.chatHistory;
+      if(data.coachMemory)    state.coachMemory    = normalizeCoachMemory(data.coachMemory);
       if(typeof data.onboardingDone === 'boolean') state.onboardingDone = data.onboardingDone; // v0.9.0
       if(data.aiStrategy)     state.aiStrategy     = data.aiStrategy; // v0.9.2
       if(data.weeklyTargets)  state.weeklyTargets  = data.weeklyTargets; // v1.0 (Commit E)
