@@ -187,6 +187,15 @@ function setupEnv() {
   delete process.env.GEMINI_GLOBAL_DAILY_LIMIT;
 }
 
+// "Hoje" em America/Sao_Paulo (janela diária do rate limit), calculado
+// aqui de forma independente da implementação do proxy.
+function brtToday() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+}
+
 // ── Testes ───────────────────────────────────────────────────────────────
 test('sem Authorization → 401 NO_TOKEN', async () => {
   const { stubFetch } = createStubFetch();
@@ -249,7 +258,7 @@ test('token válido + corpo válido → 200 com reply aparada (trim)', async () 
   assert.equal(res.body.model, 'gemini-2.5-flash');
   // A cota persistente foi gravada no "Firestore" stubado.
   assert.deepEqual(usageDocs.get('user-4'), {
-    day: new Date().toISOString().slice(0, 10),
+    day: brtToday(),
     count: 1,
   });
 });
@@ -296,6 +305,45 @@ test('rate limit por usuário (2/dia) → 429 na 3ª chamada', async () => {
   const res = makeRes();
   await handler(makeReq({ uid }), res);
   assert.equal(res.statusCode, 429);
+});
+
+test('todayKey usa America/Sao_Paulo (virada de dia UTC vs BRT)', () => {
+  // 01:30 UTC = 22:30 BRT do dia anterior — em UTC já é dia 12, em BRT
+  // ainda é dia 11. Era aqui que a janela antiga virava às 21h.
+  assert.equal(handler.todayKey(new Date('2026-12-12T01:30:00Z')), '2026-12-11');
+  // 02:59 UTC = 23:59 BRT; 03:00 UTC = meia-noite BRT (dia vira).
+  assert.equal(handler.todayKey(new Date('2026-12-11T02:59:00Z')), '2026-12-10');
+  assert.equal(handler.todayKey(new Date('2026-12-11T03:00:00Z')), '2026-12-11');
+  // Meio-dia UTC = 09:00 BRT do mesmo dia.
+  assert.equal(handler.todayKey(new Date('2026-12-11T12:00:00Z')), '2026-12-11');
+});
+
+test('usage com dia futuro → 429 sem chamar o Gemini (bypass neutralizado)', async () => {
+  const { stubFetch, usageDocs, calls } = createStubFetch();
+  global.fetch = stubFetch;
+  setupEnv();
+  const uid = 'future-user';
+  // Doc adulterado: dia futuro gravado direto no Firestore. Antes o
+  // proxy tratava como uso zero e o contador persistente morria.
+  usageDocs.set(uid, { day: '2099-01-01', count: 1 });
+  const res = makeRes();
+  await handler(makeReq({ uid }), res);
+  assert.equal(res.statusCode, 429);
+  assert.equal(calls.gemini, 0);
+});
+
+test('rollover legítimo: doc de dia passado no limite reseta e passa', async () => {
+  const { stubFetch, usageDocs } = createStubFetch();
+  global.fetch = stubFetch;
+  setupEnv();
+  const uid = 'rollover-user';
+  // Dia passado (inclui docs antigos gravados com janela UTC) com count
+  // acima do limite: não limita hoje e o bump reseta para 1.
+  usageDocs.set(uid, { day: '2020-01-01', count: 999 });
+  const res = makeRes();
+  await handler(makeReq({ uid }), res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(usageDocs.get(uid), { day: brtToday(), count: 1 });
 });
 
 test('App Check: enforcement desligado aceita chamada sem token', async () => {

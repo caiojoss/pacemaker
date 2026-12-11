@@ -2,6 +2,20 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // "Hoje" em America/Sao_Paulo como string YYYY-MM-DD (comparável
+    // lexicograficamente). As rules não têm fuso no timestamp (os
+    // métodos year()/month()/day() são UTC), então subtraímos 3h de
+    // request.time — BRT é UTC-3 fixo desde o fim do horário de verão
+    // em 2019. Usado para rejeitar usage.day no futuro.
+    function todayBRT() {
+      let t = request.time - duration.value(3, 'h');
+      let m = t.month();
+      let d = t.day();
+      return string(t.year()) + '-'
+        + (m < 10 ? '0' + string(m) : string(m)) + '-'
+        + (d < 10 ? '0' + string(d) : string(d));
+    }
+
     // =====================================================================
     // PACEMAKER — firestore.rules
     // Branch: feat/proxy-only-anonymous-auth
@@ -71,11 +85,17 @@ service cloud.firestore {
     //   - update só incrementando de 1 em 1 no mesmo dia, ou resetando
     //     para 1 quando o dia avança (day novo > day antigo) — ninguém
     //     consegue zerar a própria cota por baixo nem voltar o dia;
+    //   - day no futuro (relativo a hoje em America/Sao_Paulo) é
+    //     rejeitado em create e update: era o bypass de gravar um dia
+    //     futuro direto no Firestore para o proxy nunca reconhecer o
+    //     doc como de hoje e o contador persistente morrer (o proxy
+    //     também trata doc com dia futuro como limite atingido);
     //   - delete negado.
-    // Limitação conhecida: o dono pode reescrever o próprio doc direto
-    // no Firestore (ex.: avançar o dia) e driblar o contador — o limite
-    // em memória do proxy e o App Check mitigam, mas a aplicação rígida
-    // exigiria Admin SDK.
+    // Limitação conhecida: sem Admin SDK o contador não é à prova de
+    // adulteração total; o limite em memória do proxy e o App Check
+    // mitigam. Doc antigo com dia futuro (gravado antes desta regra)
+    // fica congelado — o usuário fica limitado até aquela data; só o
+    // admin apagando o doc no console resolve antes.
     match /usage/{userId} {
       allow get: if request.auth != null
         && request.auth.uid == userId;
@@ -84,6 +104,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['day', 'count'])
         && request.resource.data.day is string
         && request.resource.data.day.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && request.resource.data.day <= todayBRT()
         && request.resource.data.count is int
         && request.resource.data.count == 1;
       allow update: if request.auth != null
@@ -91,6 +112,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['day', 'count'])
         && request.resource.data.day is string
         && request.resource.data.day.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && request.resource.data.day <= todayBRT()
         && request.resource.data.count is int
         && request.resource.data.count >= 1
         && (
@@ -198,4 +220,15 @@ service cloud.firestore {
 // 29. [DENY] Usuário (uid "U1") lê usage/U2 (contador de outro).
 // 30. [DENY] Usuário (uid "U1") apaga (delete) usage/U1.
 // 31. [DENY] Sem autenticação: ler usage/U1.
+// 32. [DENY] Usuário (uid "U1") cria usage/U1 com day de amanhã (data
+//             futura em America/Sao_Paulo) e count 1 — bypass do
+//             contador, rejeitado por day <= todayBRT().
+// 33. [DENY] Usuário (uid "U1") atualiza usage/U1 de
+//             { day: hoje, count: 50 } para { day: amanhã, count: 1 }
+//             (rollover para o futuro, rejeitado).
+// 34. [ALLOW] Usuário (uid "U1") atualiza usage/U1 de
+//             { day: ontem, count: 50 } para { day: hoje, count: 1 }
+//             (rollover legítimo para hoje).
+// 35. [ALLOW] Usuário anônimo (uid "A1") cria usage/A1 com
+//             { day: hoje, count: 1 }.
 // ===========================================================================
