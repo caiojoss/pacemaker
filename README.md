@@ -19,7 +19,7 @@ Diferente de aplicativos de corrida convencionais ou chatbots genéricos, o Pace
 
 *   **Inteligência Contextual:** Nenhuma recomendação é baseada apenas no treino de hoje. Toda orientação considera semanas de histórico, tendências de fadiga e a evolução real do atleta.
 *   **Athlete Memory:** Uma base de conhecimento estruturada que garante que o sistema nunca esqueça quem você é, quais são suas lesões passadas e quais são seus objetivos de vida.
-*   **Coach IA Especializado:** Uma inteligência treinada para agir como um mentor estratégico, desafiando e guiando o atleta com base no contexto completo, não apenas respondendo perguntas.
+*   **Coach IA Especializado:** O Coach (Google Gemini, acessado só pelo proxy do servidor) recebe o contexto do atleta e age como um mentor estratégico, desafiando e guiando com base no histórico completo, não apenas respondendo perguntas.
 
 ---
 
@@ -59,7 +59,7 @@ O atleta nunca precisa se explicar duas vezes. O Pacemaker já conhece o caminho
 
 ## 🚀 Funcionalidades Atuais
 
-**Current Version:** v0.9.x (Release Candidate / Launch Polish)
+**Current Version:** v1.0.0 (beta fechado)
 
 ### Ecossistema de Produto
 *   **Coach IA & Context Engine:** Orientação estratégica baseada em análise profunda de tendências.
@@ -70,9 +70,11 @@ O atleta nunca precisa se explicar duas vezes. O Pacemaker já conhece o caminho
 *   **Smart Onboarding:** Mapeamento inicial completo do perfil e objetivos do atleta.
 
 ### Infraestrutura e Experiência
-*   **Google Login & Multi-device:** Acesso seguro e sincronizado em qualquer dispositivo.
-*   **Firebase Sync & Firestore:** Sincronização com o Firestore ao entrar com Google (dados anônimos ficam só no dispositivo) e **Persistência Offline**.
-*   **Coach IA via proxy serverless:** A chave do Gemini fica só no servidor (Vercel); o app nunca recebe a chave nem chama o Gemini direto. Rate limit de 50 mensagens/usuário/dia (persistido no Firestore) e App Check com reCAPTCHA v3.
+*   **Google Login & modo anônimo:** Sem login, o app funciona no dispositivo (dados locais, sem sincronização). Entrando com Google, os dados sincronizam com o Firestore e ficam disponíveis em outros dispositivos.
+*   **Firebase Sync & Firestore:** Leitura/escrita do documento do usuário (`getDoc`/`setDoc`, sem listeners em tempo real) e **persistência offline** (IndexedDB). As `firestore.rules` negam tudo por padrão: cada usuário só acessa o próprio documento, e anônimos nunca sincronizam.
+*   **Coach IA via proxy serverless:** A chave do Gemini fica só no servidor (Vercel, `api/gemini/generate.js`); o app nunca recebe a chave nem chama o Gemini direto. O proxy valida o ID Token do Firebase, o token do App Check (**reCAPTCHA Enterprise**) e aplica rate limit de 50 mensagens/usuário/dia (contador persistido no Firestore).
+*   **Strava via proxy:** A troca de tokens do Strava também passa pelo servidor (`api/strava/token.js`); o segredo do Strava não vai para o cliente.
+*   **Segurança e privacidade:** Headers de segurança na Vercel (HSTS, X-Frame-Options, CSP em modo Report-Only), página 404 própria e Política de Privacidade/Termos de Uso dentro do app.
 *   **Desktop Experience:** Interface otimizada para análise e planejamento em telas grandes.
 
 ---
@@ -82,9 +84,17 @@ O atleta nunca precisa se explicar duas vezes. O Pacemaker já conhece o caminho
 O Pacemaker combina tecnologias modernas com uma visão de produto modular e escalável:
 
 *   **Frontend:** Single Page Application (SPA) ágil e responsiva.
-*   **Backend/Data:** Ecossistema Firebase (Auth anônima/Google, Firestore) + proxy serverless na Vercel (`api/gemini/generate.js`) com validação de token, App Check e rate limit persistente.
+*   **Backend/Data:** Ecossistema Firebase (Auth anônima/Google, Firestore com rules deny-all) + proxies serverless na Vercel (`api/gemini/generate.js` e `api/strava/token.js`) com validação de token, App Check (reCAPTCHA Enterprise) e rate limit persistente.
 *   **AI Engine:** Google Gemini API com motor de contexto proprietário.
 *   **Evolução:** Arquitetura preparada para crescimento contínuo da plataforma e expansão de funcionalidades.
+
+---
+
+## 🧪 Testes e backup
+
+*   **Testes:** `npm test` roda a suíte em `tests/` (Node >= 18, sem dependências de runtime do app).
+*   **Backup do Firestore:** no plano Spark não há export gerenciado; o backup é feito pelos scripts de dump/restore em `scripts/` (ver `scripts/README.md` e `docs/backup-firestore.md`). Dumps contêm dados pessoais e nunca vão para este repositório público.
+*   **Operação:** runbook de staging/produção/rollback em `docs/runbook.md`; setup do App Check em `docs/app-check-setup.md`.
 
 ---
 
@@ -98,12 +108,11 @@ Esse documento diferencia controles **adotados**, **planejados** e **a configura
 
 ## 🗺️ Roadmap de Evolução
 
-### v0.9.x — Launch Polish (Atual)
-*   Refinamento visual e revisão de UX para uma experiência memorável.
-*   Consolidação da Athlete Memory como o motor central de todas as decisões.
+### v1.0 — Beta fechado (Atual)
+*   Validação com um grupo pequeno de testers, com foco em segurança, estabilidade do Coach e qualidade do plano semanal.
 
-### v1.0 — Public Release
-*   Lançamento oficial da plataforma completa para a comunidade de corredores.
+### Public Release (futuro)
+*   Abertura para a comunidade de corredores, após a validação do beta.
 
 ### v1.1 — Coach Evolution
 *   **Coach Socrático:** IA investigativa que aprofunda o contexto antes de sugerir mudanças.
