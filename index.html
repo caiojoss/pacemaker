@@ -2448,6 +2448,34 @@ function showToast(msg, type='success') {
   t.classList.add('show');
   setTimeout(()=>t.classList.remove('show'),2200);
 }
+// ── Analytics de produto (Vercel Web Analytics, custom events) ──────────
+// O script já é incluído no <head> (stub window.va + /_vercel/insights/
+// script.js same-origin — connect-src 'self' da CSP já cobre o beacon).
+// Eventos customizados na API vanilla são window.va('event', {name, data}).
+// Regras duras: só eventos da allowlist abaixo, só props categóricas da
+// allowlist, só valores primitivos curtos em formato categórico
+// ([a-z0-9_-]) — nome, e-mail, uid, texto de mensagem, distância exata
+// etc. NUNCA entram, mesmo se um chamador futuro passar por engano.
+// Analytics é best-effort: guarda typeof + try/catch, nunca quebra o fluxo.
+const PM_ANALYTICS_EVENTS = ['onboarding_completed','plan_confirmed','coach_message_sent','google_login','strava_connected'];
+const PM_ANALYTICS_PROPS = ['goal_type','ai_plan','source','conservative','structured','online','length_bucket','method','mode'];
+function pmTrack(event, props) {
+  try {
+    if (typeof window === 'undefined' || typeof window.va !== 'function') return;
+    if (!PM_ANALYTICS_EVENTS.includes(event)) return;
+    const data = {};
+    if (props && typeof props === 'object') {
+      for (const key of PM_ANALYTICS_PROPS) {
+        const value = props[key];
+        if (typeof value === 'boolean') data[key] = value;
+        else if (typeof value === 'string' && /^[a-z0-9_-]{1,32}$/.test(value)) data[key] = value;
+      }
+    }
+    window.va('event', { name: event, data });
+  } catch (e) {
+    // Analytics nunca pode quebrar login/plano/Coach/Strava.
+  }
+}
 // ── XSS: escape de conteúdo dinâmico ────────────────────────
 // escapeHtml(): escapa &, <, >, " e ' — para interpolar dados em HTML
 // (texto ou atributo entre aspas duplas). Todo conteúdo que vem do
@@ -5042,6 +5070,9 @@ function confirmPlan(conservative=false) {
   save(); renderChatMsgs(); renderPlanner();
   closeModal('modal-preview');
   showToast(conservative?'Plano conservador salvo!':'Plano salvo no calendário!');
+  // confirmConservativePlan() chama confirmPlan() sem a flag — o plano
+  // conservador pendente ainda está setado neste ponto.
+  pmTrack('plan_confirmed', { source: 'planner', conservative: !!(conservative || pendingConservativePlan) });
   pendingPlan=null;
 }
 
@@ -5905,6 +5936,10 @@ async function sendCoach() {
   const sendBtn = document.querySelector('.chat-send');
   const text = input.value.trim();
   if(!text) return;
+  pmTrack('coach_message_sent', {
+    online: !!navigator.onLine,
+    length_bucket: text.length < 50 ? 'short' : text.length < 200 ? 'medium' : 'long',
+  });
   input.value = '';
   input.disabled = true; sendBtn.disabled = true;
   state.chatHistory.push({role:'user', text});
@@ -5918,16 +5953,13 @@ async function sendCoach() {
 async function sendToCoach(userText) {
   if(!navigator.onLine) { await sendMock(userText); return; }
 
+  const systemPrompt = buildSystemPrompt();
+  // O bloco do plano sai do texto exibido, mas volta no histórico para o modelo
+  // conseguir ajustar ("troca a quinta").
+  const history = state.chatHistory.slice(-11, -1) // exclui a msg atual
+    .map(m=>m.plan ? {role:m.role, text:`${m.text}\n<plano>${JSON.stringify(m.plan)}</plano>`} : m);
+
   try {
-    // Montar prompt/histórico DENTRO do try: se buildSystemPrompt lançar
-    // aqui fora, o erro escapava sem mensagem no chat e sendCoach nunca
-    // reabilitava o input (typing eterno). Dentro, cai no mesmo erro
-    // claro de qualquer falha do proxy — nunca em sendMock.
-    const systemPrompt = buildSystemPrompt();
-    // O bloco do plano sai do texto exibido, mas volta no histórico para o modelo
-    // conseguir ajustar ("troca a quinta").
-    const history = state.chatHistory.slice(-11, -1) // exclui a msg atual
-      .map(m=>m.plan ? {role:m.role, text:`${m.text}\n<plano>${JSON.stringify(m.plan)}</plano>`} : m);
     const { reply } = await callCoachAI({ systemPrompt, history, userText });
     removeTypingIndicator();
     const {text, plan, hadBlock} = extractCoachPlan(reply);
@@ -7017,6 +7049,7 @@ async function exchangeStravaCode(code) {
       _stravaAutoSyncBlocked = false;
       save(); // triggers uploadToCloud — stravaConfig now in Firestore
       updateStravaBadge();
+      pmTrack('strava_connected', {});
       showToast(`✓ Strava conectado! Olá, ${data.athlete?.firstname||'atleta'}!`);
       goTo('sec-settings');
     } else {
@@ -7617,7 +7650,8 @@ async function firebaseLogin() {
   try {
     setSyncStatus('syncing');
     const currentUser = window._fbAuth.currentUser;
-    if(currentUser && currentUser.isAnonymous && typeof window._fbLinkWithPopup === 'function') {
+    const loginMode = (currentUser && currentUser.isAnonymous && typeof window._fbLinkWithPopup === 'function') ? 'link' : 'sign_in';
+    if(loginMode === 'link') {
       // Vincula o Google à sessão anônima: o UID é preservado e os dados
       // locais (chave pacemaker_<uid>) continuam valendo.
       await window._fbLinkWithPopup(currentUser, window._fbGoogleProvider);
@@ -7627,6 +7661,7 @@ async function firebaseLogin() {
         : (await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js'))
             .signInWithPopup(window._fbAuth, window._fbGoogleProvider);
     }
+    pmTrack('google_login', { method: 'google', mode: loginMode });
     // onAuthStateChanged will update state.user
   } catch(e) {
     console.error('Login error:', e);
@@ -8637,6 +8672,7 @@ function confirmCoachPlan() {
 
   save();
   closeModal('modal-coach-plan');
+  pmTrack('plan_confirmed', { source: 'coach', structured });
   showToast('✅ Plano do Coach salvo no Planner!');
 
   // Add confirmation to chat
@@ -9808,6 +9844,7 @@ async function finishOnboarding() {
 
   // Save everything
   save();
+  pmTrack('onboarding_completed', { goal_type: _obData.raceType, ai_plan: !!aiPlan });
 
   // Show first plan screen
   hideOnboarding();
