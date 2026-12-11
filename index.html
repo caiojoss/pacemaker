@@ -5861,13 +5861,16 @@ async function sendCoach() {
 async function sendToCoach(userText) {
   if(!navigator.onLine) { await sendMock(userText); return; }
 
-  const systemPrompt = buildSystemPrompt();
-  // O bloco do plano sai do texto exibido, mas volta no histórico para o modelo
-  // conseguir ajustar ("troca a quinta").
-  const history = state.chatHistory.slice(-11, -1) // exclui a msg atual
-    .map(m=>m.plan ? {role:m.role, text:`${m.text}\n<plano>${JSON.stringify(m.plan)}</plano>`} : m);
-
   try {
+    // Montar prompt/histórico DENTRO do try: se buildSystemPrompt lançar
+    // aqui fora, o erro escapava sem mensagem no chat e sendCoach nunca
+    // reabilitava o input (typing eterno). Dentro, cai no mesmo erro
+    // claro de qualquer falha do proxy — nunca em sendMock.
+    const systemPrompt = buildSystemPrompt();
+    // O bloco do plano sai do texto exibido, mas volta no histórico para o modelo
+    // conseguir ajustar ("troca a quinta").
+    const history = state.chatHistory.slice(-11, -1) // exclui a msg atual
+      .map(m=>m.plan ? {role:m.role, text:`${m.text}\n<plano>${JSON.stringify(m.plan)}</plano>`} : m);
     const { reply } = await callCoachAI({ systemPrompt, history, userText });
     removeTypingIndicator();
     const {text, plan, hadBlock} = extractCoachPlan(reply);
