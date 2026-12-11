@@ -95,6 +95,7 @@
 //   FIREBASE_PROJECT_ID   — default "pacemaker-85909"
 
 const { authenticateRequest } = require('../_auth');
+const { logEvent } = require('../_log');
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -256,7 +257,7 @@ async function checkUserUsagePersistent(idToken, uid, limit) {
   try {
     current = await readUserUsage(idToken, uid);
   } catch (e) {
-    console.warn('[gemini/generate] Uso persistente indisponível (leitura):', e.message);
+    logEvent('warn', 'gemini/generate', 'USAGE_PERSISTENT_UNAVAILABLE', { stage: 'usage-read', upstreamStatus: e.status });
     return null;
   }
   const today = todayKey();
@@ -268,7 +269,7 @@ async function checkUserUsagePersistent(idToken, uid, limit) {
     // atingido em vez de uso zero. Falha de rede/Firestore continua
     // fail-open (retorno null acima). As rules também rejeitam escrita
     // com dia futuro — defesa em profundidade.
-    console.warn('[gemini/generate] usage com dia futuro (anômalo):', uid, current.day);
+    logEvent('warn', 'gemini/generate', 'USAGE_FUTURE_DAY', { stage: 'usage-read' });
     return { limited: true, current };
   }
   if (current && current.day === today && current.count >= limit) {
@@ -294,7 +295,7 @@ async function bumpUserUsagePersistent(idToken, uid, prior) {
         await writeUserUsage(idToken, uid, today, nextCount, true);
         return;
       } catch (e2) {
-        console.warn('[gemini/generate] Uso persistente indisponível (escrita após 409):', e2.message);
+        logEvent('warn', 'gemini/generate', 'USAGE_PERSISTENT_UNAVAILABLE', { stage: 'usage-write-retry', upstreamStatus: e2.status });
         return;
       }
     }
@@ -304,11 +305,11 @@ async function bumpUserUsagePersistent(idToken, uid, prior) {
         await writeUserUsage(idToken, uid, today, nextCount, false);
         return;
       } catch (e2) {
-        console.warn('[gemini/generate] Uso persistente indisponível (escrita após 404):', e2.message);
+        logEvent('warn', 'gemini/generate', 'USAGE_PERSISTENT_UNAVAILABLE', { stage: 'usage-write-retry', upstreamStatus: e2.status });
         return;
       }
     }
-    console.warn('[gemini/generate] Uso persistente indisponível (escrita):', e.message);
+    logEvent('warn', 'gemini/generate', 'USAGE_PERSISTENT_UNAVAILABLE', { stage: 'usage-write', upstreamStatus: e.status });
   }
 }
 
@@ -370,7 +371,7 @@ module.exports = async function handler(req, res) {
   // falha de forma explícita (500), nunca tenta usar outra fonte.
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    console.error('[gemini/generate] SERVER_CONFIG: GEMINI_API_KEY ausente em process.env.');
+    logEvent('error', 'gemini/generate', 'SERVER_CONFIG', { status: 500 });
     res.status(500).json({ code: 'SERVER_CONFIG', message: 'Configuração do servidor incompleta.' });
     return;
   }
@@ -413,18 +414,21 @@ module.exports = async function handler(req, res) {
   try {
     persistentUsage = await checkUserUsagePersistent(idToken, user.uid, userLimit);
   } catch (e) {
-    console.warn('[gemini/generate] Uso persistente indisponível:', e.message);
+    logEvent('warn', 'gemini/generate', 'USAGE_PERSISTENT_UNAVAILABLE', { stage: 'usage-check' });
     persistentUsage = null;
   }
   if (persistentUsage && persistentUsage.limited) {
+    logEvent('warn', 'gemini/generate', 'RATE_LIMITED', { status: 429, limitedBy: 'persistent' });
     res.status(429).json({ message: 'Limite diário de mensagens do Coach atingido. Tente amanhã.' });
     return;
   }
   if (usageCount(userKey) >= userLimit) {
+    logEvent('warn', 'gemini/generate', 'RATE_LIMITED', { status: 429, limitedBy: 'memory-user' });
     res.status(429).json({ message: 'Limite diário de mensagens do Coach atingido. Tente amanhã.' });
     return;
   }
   if (usageCount(globalKey) >= globalLimit) {
+    logEvent('warn', 'gemini/generate', 'RATE_LIMITED', { status: 429, limitedBy: 'memory-global' });
     res.status(429).json({ message: 'Limite diário do Coach atingido. Tente amanhã.' });
     return;
   }
@@ -474,6 +478,7 @@ module.exports = async function handler(req, res) {
   };
 
   let geminiRes;
+  const upstreamStart = Date.now();
   try {
     geminiRes = await fetch(
       `${GEMINI_API_BASE}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -484,7 +489,7 @@ module.exports = async function handler(req, res) {
       }
     );
   } catch (e) {
-    console.error('[gemini/generate] Falha de rede ao chamar o Gemini:', e.message);
+    logEvent('error', 'gemini/generate', 'UPSTREAM_UNAVAILABLE', { status: 502, latencyMs: Date.now() - upstreamStart, model });
     res.status(502).json({ code: 'UPSTREAM_UNAVAILABLE', message: 'Não foi possível contatar o Coach. Tente novamente.' });
     return;
   }
@@ -493,7 +498,7 @@ module.exports = async function handler(req, res) {
   try {
     data = await geminiRes.json();
   } catch (e) {
-    console.error('[gemini/generate] Resposta do Gemini não é JSON válido.');
+    logEvent('error', 'gemini/generate', 'UPSTREAM_INVALID', { status: 502, upstreamStatus: geminiRes.status, latencyMs: Date.now() - upstreamStart, model });
     res.status(502).json({ code: 'UPSTREAM_INVALID', message: 'Resposta inválida do Coach.' });
     return;
   }
@@ -502,6 +507,9 @@ module.exports = async function handler(req, res) {
     // Repassa o status do Google (ex: 429 quota, 400 prompt inválido) sem
     // expor detalhes internos. A chave nunca aparece na resposta.
     const status = geminiRes.status === 429 ? 429 : geminiRes.status === 400 ? 400 : 502;
+    logEvent('warn', 'gemini/generate',
+      status === 429 ? 'UPSTREAM_RATE_LIMITED' : status === 502 && geminiRes.status >= 500 ? 'UPSTREAM_UNAVAILABLE' : 'UPSTREAM_ERROR',
+      { status, upstreamStatus: geminiRes.status, latencyMs: Date.now() - upstreamStart, model });
     res.status(status).json({
       // 5xx do Google (ex.: 503 "high demand") é indisponibilidade
       // temporária do provedor; o front mostra a mensagem de alta demanda
@@ -523,8 +531,10 @@ module.exports = async function handler(req, res) {
   // não passa por ele).
   const candidate = data.candidates?.[0];
   if (data.promptFeedback?.blockReason || candidate?.finishReason === 'SAFETY') {
-    console.warn('[gemini/generate] SAFETY_BLOCKED:',
-      data.promptFeedback?.blockReason || candidate.finishReason);
+    logEvent('warn', 'gemini/generate', 'SAFETY_BLOCKED', {
+      status: 422, latencyMs: Date.now() - upstreamStart, model,
+      reason: data.promptFeedback?.blockReason || candidate.finishReason,
+    });
     res.status(422).json({
       code: 'SAFETY_BLOCKED',
       message: 'O Coach não pôde responder a essa mensagem. Tente reformular.',
@@ -542,6 +552,7 @@ module.exports = async function handler(req, res) {
     .trim();
 
   if (!reply) {
+    logEvent('warn', 'gemini/generate', 'UPSTREAM_INVALID', { status: 502, upstreamStatus: geminiRes.status, latencyMs: Date.now() - upstreamStart, model });
     res.status(502).json({ code: 'UPSTREAM_INVALID', message: 'O Coach não retornou uma resposta. Tente novamente.' });
     return;
   }
@@ -553,6 +564,7 @@ module.exports = async function handler(req, res) {
     await bumpUserUsagePersistent(idToken, user.uid, persistentUsage);
   }
 
+  logEvent('info', 'gemini/generate', 'OK', { status: 200, upstreamStatus: geminiRes.status, latencyMs: Date.now() - upstreamStart, model });
   res.status(200).json({
     reply,
     model,

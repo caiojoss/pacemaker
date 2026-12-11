@@ -37,6 +37,7 @@ const STRAVA_TOKEN_URL = 'https://www.strava.com/oauth/token';
 // a barreira de verdade é a autenticação (ID Token + App Check, ver
 // api/_auth.js), igual ao proxy do Gemini.
 const { authenticateRequest } = require('../_auth');
+const { logEvent } = require('../_log');
 const ALLOWED_ORIGINS = [
   'https://pacemaker-hazel.vercel.app',
 ];
@@ -85,7 +86,7 @@ module.exports = async function handler(req, res) {
   const clientSecret = process.env.STRAVA_CLIENT_SECRET;
 
   if (!clientId || !clientSecret) {
-    console.error('[strava/token] STRAVA_CLIENT_ID/STRAVA_CLIENT_SECRET ausentes em process.env.');
+    logEvent('error', 'strava/token', 'SERVER_CONFIG', { status: 500 });
     res.status(500).json({ message: 'Configuração do servidor incompleta.' });
     return;
   }
@@ -131,7 +132,9 @@ module.exports = async function handler(req, res) {
     ? { client_id: clientId, client_secret: clientSecret, code, grant_type: 'authorization_code' }
     : { client_id: clientId, client_secret: clientSecret, refresh_token, grant_type: 'refresh_token' };
 
+  const grantType = hasCode ? 'authorization_code' : 'refresh_token';
   let stravaRes;
+  const upstreamStart = Date.now();
   try {
     stravaRes = await fetch(STRAVA_TOKEN_URL, {
       method: 'POST',
@@ -139,7 +142,7 @@ module.exports = async function handler(req, res) {
       body: JSON.stringify(params),
     });
   } catch (e) {
-    console.error('[strava/token] Falha de rede ao chamar o Strava:', e.message);
+    logEvent('error', 'strava/token', 'UPSTREAM_UNAVAILABLE', { status: 502, latencyMs: Date.now() - upstreamStart, grantType });
     res.status(502).json({ message: 'Não foi possível contatar o Strava. Tente novamente.' });
     return;
   }
@@ -148,12 +151,16 @@ module.exports = async function handler(req, res) {
   try {
     data = await stravaRes.json();
   } catch (e) {
-    console.error('[strava/token] Resposta do Strava não é JSON válido.');
+    logEvent('error', 'strava/token', 'UPSTREAM_INVALID', { status: 502, upstreamStatus: stravaRes.status, latencyMs: Date.now() - upstreamStart, grantType });
     res.status(502).json({ message: 'Resposta inválida do Strava.' });
     return;
   }
 
   if (!stravaRes.ok || !data.access_token) {
+    logEvent('warn', 'strava/token', 'UPSTREAM_ERROR', {
+      status: stravaRes.status || 400, upstreamStatus: stravaRes.status,
+      latencyMs: Date.now() - upstreamStart, grantType,
+    });
     // Repassa status e mensagem do Strava (ex: código expirado, refresh token
     // revogado). A resposta do Strava aqui nunca contém client_secret.
     res.status(stravaRes.status || 400).json({
@@ -176,5 +183,6 @@ module.exports = async function handler(req, res) {
   };
   if (data.athlete) safeResponse.athlete = data.athlete;
 
+  logEvent('info', 'strava/token', 'OK', { status: 200, upstreamStatus: stravaRes.status, latencyMs: Date.now() - upstreamStart, grantType });
   res.status(200).json(safeResponse);
 };
