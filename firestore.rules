@@ -16,6 +16,84 @@ service cloud.firestore {
         + (d < 10 ? '0' + string(d) : string(d));
     }
 
+    // Validação de formato do documento users/{uid} (item 2 da lista de
+    // hardening). Os campos são EXATAMENTE os que buildCloudPayload()
+    // grava hoje (index.html) + o campo legado geminiKeyEncrypted (ver
+    // abaixo). Conferido no histórico completo do repo (todos os commits
+    // de index.html): nenhum outro campo de topo já foi gravado pelo app
+    // em users/{uid} — os 11 atuais + geminiKeyEncrypted são o universo
+    // conhecido. Se buildCloudPayload() ganhar um campo novo, esta lista
+    // precisa ganhar o campo JUNTO (o teste tests/firestore-rules.test.js
+    // reprova se os dois divergirem) e as rules precisam ser republicadas
+    // ANTES de o app novo chegar aos usuários, senão o sync quebra.
+    //
+    // request.resource.data é o documento RESULTANTE da escrita (pós-merge),
+    // então cada campo é validado só SE estiver presente: escrita parcial
+    // (merge:true de subconjunto, ex.: a limpeza de geminiKeyEncrypted)
+    // sobre documento antigo sem campos novos continua válida, e documento
+    // antigo com campos legados não trava o sync.
+    //
+    // Limites de tamanho são tetos generosos (bem acima do que o app
+    // produz — ex.: chatHistory é cortado em 60 no app, coachMemory em
+    // 1500 chars/30 fatos), só para impedir abuso (gravar MBs no próprio
+    // doc). O limite físico de 1 MiB por documento do Firestore continua
+    // valendo por baixo. Mapas aninhados (config, athleteProfile etc.)
+    // NÃO têm hasOnly de subchaves: merge:true funde mapas aninhados, e
+    // subchave legada retida não pode travar o sync.
+    function validUserDoc(data) {
+      return data.keys().hasOnly([
+          'schemaVersion',   // int — versão do schema (SCHEMA_VERSION)
+          'updatedAt',       // string ISO — última alteração local
+          'config',          // map — configurações do atleta/prova
+          'workouts',        // list — treinos registrados e planejados
+          'athleteProfile',  // map — perfil (objetivo, lesão, preferências)
+          'stravaConfig',    // map — clientId + connected + athlete (sem tokens)
+          'chatHistory',     // list — histórico do Coach (app corta em 60)
+          'coachMemory',     // map — { summary, facts, updatedAt, version }
+          'onboardingDone',  // bool — onboarding concluído
+          'aiStrategy',      // map|null — estratégia gerada pelo Coach
+          'weeklyTargets',   // map — meta semanal por semana (chave = segunda)
+          'geminiKeyEncrypted' // LEGADO — chave Gemini cifrada (pré-Security
+                               // Sprint). O app não grava mais; só apaga
+                               // (limpeza preguiçosa). Ver regra de update:
+                               // pode persistir intacto ou ser apagado,
+                               // nunca criado/alterado.
+        ])
+        && (!('schemaVersion' in data)
+            || (data.schemaVersion is int
+                && data.schemaVersion >= 1 && data.schemaVersion <= 100))
+        && (!('updatedAt' in data)
+            || (data.updatedAt is string && data.updatedAt.size() <= 64))
+        && (!('config' in data)
+            || (data.config is map && data.config.size() <= 50))
+        && (!('workouts' in data)
+            || (data.workouts is list && data.workouts.size() <= 10000))
+        && (!('athleteProfile' in data)
+            || (data.athleteProfile is map && data.athleteProfile.size() <= 50))
+        && (!('stravaConfig' in data)
+            || (data.stravaConfig is map && data.stravaConfig.size() <= 20))
+        && (!('chatHistory' in data)
+            || (data.chatHistory is list && data.chatHistory.size() <= 1000))
+        && (!('coachMemory' in data)
+            || (data.coachMemory is map && data.coachMemory.size() <= 10
+                && (!('summary' in data.coachMemory)
+                    || (data.coachMemory.summary is string
+                        && data.coachMemory.summary.size() <= 4000))
+                && (!('facts' in data.coachMemory)
+                    || (data.coachMemory.facts is list
+                        && data.coachMemory.facts.size() <= 100))))
+        && (!('onboardingDone' in data) || data.onboardingDone is bool)
+        && (!('aiStrategy' in data)
+            || data.aiStrategy == null
+            || (data.aiStrategy is map && data.aiStrategy.size() <= 50))
+        && (!('weeklyTargets' in data)
+            || (data.weeklyTargets is map && data.weeklyTargets.size() <= 1000))
+        && (!('geminiKeyEncrypted' in data)
+            || data.geminiKeyEncrypted == null
+            || (data.geminiKeyEncrypted is string
+                && data.geminiKeyEncrypted.size() <= 4096));
+    }
+
     // =====================================================================
     // PACEMAKER — firestore.rules
     // Branch: feat/proxy-only-anonymous-auth
@@ -59,10 +137,36 @@ service cloud.firestore {
     // setDoc com merge:true é create (doc inexistente) ou update (doc
     // existente) — por isso create E update estão liberados para o dono.
     // Delete nunca é usado pelo app: negado.
+    //
+    // Formato: create/update exigem validUserDoc() (hasOnly + tipos/tetos
+    // dos campos reais de buildCloudPayload()). Campo legado
+    // geminiKeyEncrypted: proibido em create (ninguém volta a gravar a
+    // chave na nuvem); em update, só pode continuar EXATAMENTE como já
+    // estava no documento (upload merge que não o toca) ou sumir
+    // (limpeza preguiçosa com deleteField()) — nunca ser criado nem
+    // alterado. Sem essa exceção, todo usuário antigo com o campo ainda
+    // no doc teria o upload negado antes de a limpeza poder rodar.
+    //
+    // ⚠️ PUBLICAR ESTAS RULES É PASSO SEPARADO, manual, no Firebase
+    // Console, depois do merge — e só depois de validar os casos do
+    // Rules Playground no fim deste arquivo. Merge do PR não publica nada.
     match /users/{userId} {
-      allow read, create, update: if request.auth != null
+      allow read: if request.auth != null
         && request.auth.uid == userId
         && request.auth.token.firebase.sign_in_provider != 'anonymous';
+      allow create: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && validUserDoc(request.resource.data)
+        && !('geminiKeyEncrypted' in request.resource.data);
+      allow update: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && validUserDoc(request.resource.data)
+        && (!('geminiKeyEncrypted' in request.resource.data)
+            || ('geminiKeyEncrypted' in resource.data
+                && request.resource.data.geminiKeyEncrypted
+                   == resource.data.geminiKeyEncrypted));
       allow delete: if false;
     }
 
@@ -177,9 +281,10 @@ service cloud.firestore {
 // 5. [DENY]  Usuário anônimo (uid "A1", provedor anonymous) escreve
 //             users/A1 (o app nunca sincroniza anônimo; a regra bloqueia).
 // 6. [ALLOW] Usuário Google (uid "U1") cria users/U1 com
-//             { schemaVersion, updatedAt, config, workouts, athleteProfile,
-//               stravaConfig, chatHistory, onboardingDone, aiStrategy,
-//               weeklyTargets } (payload real de buildCloudPayload).
+//             { schemaVersion: 1, updatedAt, config, workouts,
+//               athleteProfile, stravaConfig, chatHistory, coachMemory,
+//               onboardingDone, aiStrategy, weeklyTargets }
+//             (payload real de buildCloudPayload, tipos corretos).
 // 7. [ALLOW] Usuário Google (uid "U1") atualiza users/U1 com
 //             { geminiKeyEncrypted: <delete> } via setDoc merge (limpeza
 //             preguiçosa) — simular como update com os campos existentes.
@@ -231,4 +336,26 @@ service cloud.firestore {
 //             (rollover legítimo para hoje).
 // 35. [ALLOW] Usuário anônimo (uid "A1") cria usage/A1 com
 //             { day: hoje, count: 1 }.
+// 36. [DENY]  Usuário Google (uid "U1") cria users/U1 com campo extra
+//             fora de buildCloudPayload (ex.: { ..., extra: 1 }).
+// 37. [DENY]  Usuário Google (uid "U1") cria users/U1 com tipo errado
+//             (ex.: workouts: "muito", onboardingDone: "sim",
+//             schemaVersion: "1" ou schemaVersion: 0).
+// 38. [DENY]  Usuário Google (uid "U1") cria users/U1 com
+//             geminiKeyEncrypted: "abc" (legado não pode ser recriado).
+// 39. [ALLOW] Usuário Google (uid "U1") atualiza users/U1 que JÁ tem
+//             geminiKeyEncrypted: "abc" gravando o payload normal via
+//             merge (o campo legado persiste intacto no resultado).
+// 40. [DENY]  Usuário Google (uid "U1") atualiza users/U1 alterando
+//             geminiKeyEncrypted de "abc" para "xyz".
+// 41. [ALLOW] Usuário Google (uid "U1") atualiza users/U1 antigo (sem
+//             coachMemory/weeklyTargets) com escrita parcial merge de um
+//             subconjunto válido (ex.: só { updatedAt, workouts }).
+// 42. [DENY]  Usuário Google (uid "U1") atualiza users/U1 com
+//             coachMemory: { summary: <string de 5000 chars> } (acima do
+//             teto) ou coachMemory: "texto" (tipo errado).
+// 43. [ALLOW] Usuário Google (uid "U1") atualiza users/U1 com
+//             aiStrategy: null (valor real quando não há estratégia).
+// 44. [DENY]  Usuário anônimo (uid "A1") cria users/A1 mesmo com payload
+//             válido (anônimo continua sem sync).
 // ===========================================================================
