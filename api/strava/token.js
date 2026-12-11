@@ -8,8 +8,8 @@
 // lado do servidor. O Client Secret nunca chega ao navegador: é lido
 // exclusivamente de process.env e nunca incluído na resposta.
 //
-// Este endpoint é só infraestrutura (Commit 1). O frontend (exchangeStravaCode,
-// refreshStravaToken) ainda NÃO foi alterado para chamá-lo — isso é o Commit 2.
+// O frontend (exchangeStravaCode, refreshStravaToken) chama este endpoint
+// via fetch same-origin ('/api/strava/token').
 //
 // Request esperado (POST, JSON):
 //   { "code": "<código OAuth recebido no redirect>" }   -> grant_type=authorization_code
@@ -21,13 +21,34 @@
 
 const STRAVA_TOKEN_URL = 'https://www.strava.com/oauth/token';
 
+// ── CORS: allowlist explícita (mesmo padrão do /api/gemini/generate) ────
+// Produção + previews do projeto + localhost (dev). Antes, qualquer
+// Origin era refletida — na prática, qualquer site podia ler a resposta
+// no navegador e usar este endpoint como oráculo de troca de token,
+// apesar do comentário antigo afirmar o contrário. O frontend chama
+// same-origin (fetch('/api/strava/token')), então a allowlist não quebra
+// o fluxo OAuth; ela só impede terceiros. Este endpoint não exige auth
+// (o segredo protegido é o Client Secret, que nunca sai do servidor) —
+// CORS aqui é defesa em profundidade. Allow-Headers fica só com
+// Content-Type, único header que o frontend envia.
+const ALLOWED_ORIGINS = [
+  'https://pacemaker-hazel.vercel.app',
+];
+const ALLOWED_ORIGIN_PATTERNS = [
+  /^https:\/\/pacemaker-[a-z0-9-]+\.vercel\.app$/,
+  /^http:\/\/localhost(:\d+)?$/,
+  /^http:\/\/127\.0\.0\.1(:\d+)?$/,
+];
+
+function isAllowedOrigin(origin) {
+  if (!origin || typeof origin !== 'string') return false;
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  return ALLOWED_ORIGIN_PATTERNS.some((re) => re.test(origin));
+}
+
 function setCorsHeaders(req, res) {
-  // Mesma origem (pacemaker-hazel.vercel.app chamando /api no próprio domínio)
-  // não precisa de CORS, mas refletimos a Origin da requisição para cobrir
-  // previews da Vercel (*.vercel.app) e ambiente local, sem usar '*' — assim
-  // não abrimos o endpoint para qualquer site de terceiros sem necessidade.
   const origin = req.headers.origin;
-  if (origin) {
+  if (origin && isAllowedOrigin(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
   }
