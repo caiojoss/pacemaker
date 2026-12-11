@@ -35,6 +35,63 @@
   window._resolveAuthReady = null;
   window.authReady = new Promise(resolve => { window._resolveAuthReady = resolve; });
 </script>
+<script>
+// ── Handler global de erros (observabilidade sem Sentry) ─────────────────
+// Instalado no <head>, antes do módulo Firebase e do script principal,
+// para capturar também erros de boot. Só registra um JSON enxuto no
+// console (kind + nome/código categórico do erro — NUNCA message/stack,
+// que podem conter dado do usuário) e mostra UM toast genérico, com
+// proteções anti-loop/anti-flood:
+//   - reentrância: erro dentro do próprio handler não redispara o toast;
+//   - dedupe: mesma assinatura (kind+nome) em <60s não repete o toast;
+//   - throttle: no máximo 1 toast a cada 15s e 3 por sessão;
+//   - ruído conhecido (ResizeObserver, "Script error." de script
+//     cross-origin/extensão) não vira toast.
+// Não chama preventDefault(): o erro continua visível no console do
+// navegador exatamente como antes; aqui só somamos log + aviso amigável.
+window._pmGlobalErrorState = { lastToastAt: 0, toastCount: 0, lastSignature: '', lastSignatureAt: 0, handling: false };
+function pmHandleGlobalError(kind, err) {
+  const st = window._pmGlobalErrorState;
+  if (st.handling) return;
+  st.handling = true;
+  try {
+    const rawMessage = String((err && err.message) || '');
+    if (rawMessage.indexOf('ResizeObserver loop') !== -1) return;
+    const name = String((err && err.name) || 'Error').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64) || 'Error';
+    const rawCode = err && typeof err.code === 'string' ? err.code : '';
+    const errorCode = /^[A-Za-z0-9/_-]{1,64}$/.test(rawCode) ? rawCode : undefined;
+    const entry = { level: 'error', service: 'front', code: kind, name };
+    if (errorCode) entry.errorCode = errorCode;
+    console.error(JSON.stringify(entry));
+    // "Script error." sem detalhe (cross-origin/extensão): log acima basta,
+    // toast só assustaria sem dizer nada acionável.
+    if (rawMessage === 'Script error.' || rawMessage === 'Script error') return;
+    const now = Date.now();
+    const signature = kind + ':' + name + ':' + (errorCode || '');
+    if (signature === st.lastSignature && now - st.lastSignatureAt < 60000) return;
+    if (now - st.lastToastAt < 15000 || st.toastCount >= 3) return;
+    if (typeof window.showToast !== 'function' || !document.getElementById('toast')) return;
+    st.lastSignature = signature;
+    st.lastSignatureAt = now;
+    st.lastToastAt = now;
+    st.toastCount += 1;
+    window.showToast('Algo deu errado por aqui. Se persistir, recarregue a página.', 'error');
+  } catch (e) {
+    // Handler de erro nunca pode virar fonte de erro.
+  } finally {
+    st.handling = false;
+  }
+}
+window.addEventListener('error', function (event) {
+  // Erros de carregamento de recurso (img/script) têm target != window e
+  // não são erro de runtime do app — fora do escopo deste handler.
+  if (event && event.target && event.target !== window) return;
+  pmHandleGlobalError('GLOBAL_ERROR', event && (event.error || { message: event.message }));
+});
+window.addEventListener('unhandledrejection', function (event) {
+  pmHandleGlobalError('UNHANDLED_REJECTION', event && event.reason);
+});
+</script>
 <!-- Firebase SDK v10 modular via CDN -->
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
@@ -5972,13 +6029,16 @@ async function sendCoach() {
 async function sendToCoach(userText) {
   if(!navigator.onLine) { await sendMock(userText); return; }
 
-  const systemPrompt = buildSystemPrompt();
-  // O bloco do plano sai do texto exibido, mas volta no histórico para o modelo
-  // conseguir ajustar ("troca a quinta").
-  const history = state.chatHistory.slice(-11, -1) // exclui a msg atual
-    .map(m=>m.plan ? {role:m.role, text:`${m.text}\n<plano>${JSON.stringify(m.plan)}</plano>`} : m);
-
   try {
+    // Montar prompt/histórico DENTRO do try: se buildSystemPrompt lançar
+    // aqui fora, o erro escapava sem mensagem no chat e sendCoach nunca
+    // reabilitava o input (typing eterno). Dentro, cai no mesmo erro
+    // claro de qualquer falha do proxy — nunca em sendMock.
+    const systemPrompt = buildSystemPrompt();
+    // O bloco do plano sai do texto exibido, mas volta no histórico para o modelo
+    // conseguir ajustar ("troca a quinta").
+    const history = state.chatHistory.slice(-11, -1) // exclui a msg atual
+      .map(m=>m.plan ? {role:m.role, text:`${m.text}\n<plano>${JSON.stringify(m.plan)}</plano>`} : m);
     const { reply } = await callCoachAI({ systemPrompt, history, userText });
     removeTypingIndicator();
     const {text, plan, hadBlock} = extractCoachPlan(reply);
