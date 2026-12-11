@@ -5812,8 +5812,11 @@ async function sendToCoach(userText) {
     state.chatHistory.push(msg);
     if(state.chatHistory.length>60) state.chatHistory=state.chatHistory.slice(-60);
     save(); renderChatMsgs();
-    // O modal NÃO abre sozinho: a mensagem fica no chat com o botão
-    // "Revisar e salvar plano" e o modal só abre no clique do botão.
+    // Auto-open inteligente (refina a #41): o modal só abre sozinho quando
+    // há algo para decidir — semana ainda não planejada, ou plano diferente
+    // do salvo (sugestão de mudança). Semana já planejada com plano igual:
+    // a mensagem fica no chat com o botão "Revisar e salvar plano".
+    if(plan && shouldAutoOpenCoachPlan(plan)) openStructuredCoachPlan(msg);
   } catch(e) {
     removeTypingIndicator();
     if(e.handled) {
@@ -7892,6 +7895,73 @@ function getCoachPlanSessions(plan) {
       day:COACH_DAY_NAMES[(new Date(d.data+'T12:00:00').getDay()+6)%7]};
   }).filter(w=>w.type!=='rest' && w.date>=today() && !state.workouts.some(x=>x.date===w.date&&isCompleted(x)))
     .sort((a,b)=>a.date.localeCompare(b.date));
+}
+
+// ── Auto-open inteligente do modal do plano (refinamento da #41) ──
+// A #41 tirou o auto-open de vez; o Caio quer o modal sozinho só quando
+// há algo para decidir:
+//   1. semana ainda NÃO planejada + plano válido → abre (planejar a semana);
+//   2. semana JÁ planejada + plano IGUAL ao salvo → não abre (só o botão);
+//   3. semana JÁ planejada + plano DIFERENTE do salvo → abre (aprovar a sugestão).
+// Fonte da verdade de "semana planejada": os treinos com planned=true em
+// state.workouts na semana do plano (plan.semana … +6 dias), de hoje em
+// diante. Não existe flag separada — vale o que está salvo. Concluídos já
+// têm planned=false e originais substituídos por ajuste (adjusted_from)
+// ficam de fora, no mesmo critério dos totais da semana.
+function shouldAutoOpenCoachPlan(plan) {
+  const valid = validateCoachPlan(plan);
+  if(!valid) return false;
+  const sessions = getCoachPlanSessions(plan);
+  if(!sessions.length) return false;
+  const startDate = valid.semana, endDate = addDaysStr(startDate, 6);
+  const saved = state.workouts.filter(w =>
+    isPlanned(w) && w.date >= startDate && w.date <= endDate &&
+    w.date >= today() && !w.adjusted_from);
+  if(!saved.length) return true; // caso 1: semana ainda não planejada
+  return !coachPlanMatchesSaved(sessions, saved); // caso 2 (false) / caso 3 (true)
+}
+
+// Treino com musculação junto? Mesmo critério do editor da semana
+// (openWeekEditor): tipo 'strength' ou algum passo de musculação.
+function workoutHasStrength(w) {
+  return w.type === 'strength' || !!(w.steps || []).some(s => s.icon === '💪');
+}
+
+// Comparação plano proposto × semana salva.
+// Conta como DIFERENTE se alguma sessão foi adicionada, removida ou
+// alterada em dia, tipo de treino, distância ou duração (musculação
+// junto). Ignora ordem, maiúsculas/minúsculas e espaços em branco.
+// Duração: corrida é definida por tipo + distância — o pace vem do perfil
+// do atleta, não do plano; musculação dura 40 min e aparece como tipo
+// 'strength' ou como força junto à corrida (flag strength).
+// A comparação usa as sessões do getCoachPlanSessions, no mesmo formato
+// que buildCoachWorkouts grava: tipo/distância são preservados 1:1 para
+// todo plano válido — a validação rejeita corrida com km 0, então o caso
+// "corrida zerada vira strength" do buildCoachWorkouts não ocorre aqui.
+function coachPlanMatchesSaved(sessions, savedWorkouts) {
+  const normalize = list => {
+    const map = new Map();
+    for(const w of list) {
+      const date = String(w.date || '').trim();
+      if(!date) continue;
+      // Se houver dois treinos no mesmo dia, vale o último (na prática
+      // só existe um por dia: o id salvo é 'plan_<data>').
+      map.set(date, {
+        type: String(w.type || '').trim().toLowerCase(),
+        dist: Number(w.dist) || 0,
+        strength: !!w.strength
+      });
+    }
+    return map;
+  };
+  const proposed = normalize(sessions.map(s => ({date: s.date, type: s.type, dist: s.dist, strength: s.strength})));
+  const saved = normalize(savedWorkouts.map(w => ({date: w.date, type: w.type, dist: w.dist, strength: workoutHasStrength(w)})));
+  if(proposed.size !== saved.size) return false;
+  for(const [date, p] of proposed) {
+    const s = saved.get(date);
+    if(!s || s.type !== p.type || s.dist !== p.dist || s.strength !== p.strength) return false;
+  }
+  return true;
 }
 
 // Mesmo formato de treino que o Planner grava (um por dia; força + corrida juntos).

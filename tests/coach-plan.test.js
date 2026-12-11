@@ -26,12 +26,19 @@ const sources = [
   extract(/const COACH_DAY_NAMES = \[[^\]]*\];/, 'COACH_DAY_NAMES'),
   extract(/function validateCoachPlan\(raw\) \{[\s\S]*?\n\}/, 'validateCoachPlan()'),
   extract(/function extractCoachPlan\(reply\) \{[\s\S]*?\n\}/, 'extractCoachPlan()'),
+  extract(/function isPlanned\(w\) \{[^\n]*\}/, 'isPlanned()'),
+  extract(/function isCompleted\(w\) \{[^\n]*\}/, 'isCompleted()'),
+  extract(/function getCoachPlanSessions\(plan\) \{[\s\S]*?\n\}/, 'getCoachPlanSessions()'),
+  extract(/function shouldAutoOpenCoachPlan\(plan\) \{[\s\S]*?\n\}/, 'shouldAutoOpenCoachPlan()'),
+  extract(/function workoutHasStrength\(w\) \{[\s\S]*?\n\}/, 'workoutHasStrength()'),
+  extract(/function coachPlanMatchesSaved\(sessions, savedWorkouts\) \{[\s\S]*?\n\}/, 'coachPlanMatchesSaved()'),
 ];
 
-const sandbox = { console };
+const sandbox = { console, state: { workouts: [], athleteProfile: {} } };
 vm.createContext(sandbox);
 for (const src of sources) vm.runInContext(src, sandbox);
-const { validateCoachPlan, extractCoachPlan, weekStart, today, addDaysStr } = sandbox;
+const { validateCoachPlan, extractCoachPlan, weekStart, today, addDaysStr,
+  shouldAutoOpenCoachPlan, workoutHasStrength, coachPlanMatchesSaved } = sandbox;
 
 function addDays(dateStr, n) {
   const d = new Date(`${dateStr}T12:00:00`);
@@ -141,19 +148,20 @@ test('extractCoachPlan: bloco sem fechamento ainda é lido', () => {
   assert.ok(parsed);
 });
 
-// ── Modal do plano: só abre no clique do botão ─────────────────────
-// O gatilho do modal (sendToCoach abrindo o modal na chegada da
-// resposta) não é executável neste harness sem DOM/Firebase, então o
-// teste é estrutural, sobre o código extraído VERBATIM de index.html:
-// garante que sendToCoach não abre o modal sozinho e que o caminho do
-// botão e o botão "Revisar e salvar plano" continuam existindo.
+// ── Modal do plano: auto-open inteligente (refinamento da #41) ──────
+// A #41 tirou o auto-open de vez; o refinamento devolve o auto-open só
+// quando há algo para decidir (semana não planejada, ou plano diferente
+// do salvo). O gatilho (sendToCoach) não é executável neste harness sem
+// DOM/Firebase, então o teste dele é estrutural, sobre o código extraído
+// VERBATIM de index.html; a decisão em si (shouldAutoOpenCoachPlan) é
+// testada de verdade, com state simulado no sandbox.
 const sendToCoachSrc = extract(/async function sendToCoach\(userText\) \{[\s\S]*?\n\}/, 'sendToCoach()');
 const openCoachPlanModalSrc = extract(/function openCoachPlanModal\(msgIdx\) \{[\s\S]*?\n\}/, 'openCoachPlanModal()');
 const renderChatMsgsSrc = extract(/function renderChatMsgs\(\) \{[\s\S]*?\n\}/, 'renderChatMsgs()');
 
-test('modal do plano: sendToCoach NÃO abre o modal sozinho após resposta com plano', () => {
-  assert.ok(!sendToCoachSrc.includes('openStructuredCoachPlan'), 'sendToCoach não deve chamar openStructuredCoachPlan');
-  assert.ok(!sendToCoachSrc.includes('openModal('), 'sendToCoach não deve abrir nenhum modal');
+test('modal do plano: sendToCoach só abre o modal quando shouldAutoOpenCoachPlan(plan) diz que sim', () => {
+  assert.ok(sendToCoachSrc.includes('if(plan && shouldAutoOpenCoachPlan(plan)) openStructuredCoachPlan(msg);'),
+    'sendToCoach deve abrir o modal só quando há algo para decidir');
 });
 
 test('modal do plano: o botão continua abrindo o modal (openCoachPlanModal → openStructuredCoachPlan)', () => {
@@ -163,4 +171,125 @@ test('modal do plano: o botão continua abrindo o modal (openCoachPlanModal → 
 test('modal do plano: o botão "Revisar e salvar plano" continua sendo renderizado na mensagem do Coach', () => {
   assert.ok(renderChatMsgsSrc.includes('Revisar e salvar plano'), 'o botão deve existir');
   assert.ok(renderChatMsgsSrc.includes('openCoachPlanModal(${idx})'), 'o botão deve chamar openCoachPlanModal');
+});
+
+// Plano da PRÓXIMA semana (todas as datas futuras, independente do dia
+// da semana em que o teste roda).
+function planNextWeek() {
+  const start = addDays(weekStart(today()), 7);
+  return {
+    semana: start,
+    dias: [
+      { data: start, tipo: 'z2', km: 6, forca: false },
+      { data: addDays(start, 2), tipo: 'long', km: 12, forca: false },
+      { data: addDays(start, 4), tipo: 'z2', km: 5, forca: true },
+    ],
+  };
+}
+
+// Treinos salvos que espelham exatamente o plano acima (o que
+// buildCoachWorkouts gravaria ao confirmar o modal).
+function savedMirrorOf(plan) {
+  const start = plan.semana;
+  return [
+    { id: 'plan_' + start, date: start, type: 'z2', dist: 6, planned: true, steps: [] },
+    { id: 'plan_' + addDays(start, 2), date: addDays(start, 2), type: 'long', dist: 12, planned: true, steps: [] },
+    { id: 'plan_' + addDays(start, 4), date: addDays(start, 4), type: 'z2', dist: 5, planned: true, steps: [{ icon: '💪', text: 'Musculação — A' }] },
+  ];
+}
+
+test('auto-open (caso 1): semana ainda não planejada → abre o modal', () => {
+  sandbox.state.workouts = [];
+  assert.equal(shouldAutoOpenCoachPlan(planNextWeek()), true);
+});
+
+test('auto-open (caso 2): semana planejada com plano igual → não abre', () => {
+  const plan = planNextWeek();
+  sandbox.state.workouts = savedMirrorOf(plan);
+  assert.equal(shouldAutoOpenCoachPlan(plan), false);
+});
+
+test('auto-open (caso 3): semana planejada com km diferente → abre (sugestão de mudança)', () => {
+  const plan = planNextWeek();
+  const saved = savedMirrorOf(plan);
+  saved[1].dist = 10; // long de 12km virou 10km no salvo
+  sandbox.state.workouts = saved;
+  assert.equal(shouldAutoOpenCoachPlan(plan), true);
+});
+
+test('auto-open (caso 3): semana planejada com tipo diferente → abre', () => {
+  const plan = planNextWeek();
+  const saved = savedMirrorOf(plan);
+  saved[0].type = 'interval'; // z2 virou interval no salvo
+  sandbox.state.workouts = saved;
+  assert.equal(shouldAutoOpenCoachPlan(plan), true);
+});
+
+test('auto-open (caso 3): sessão removida do plano → abre', () => {
+  const plan = planNextWeek();
+  plan.dias = plan.dias.slice(0, 2); // Coach propõe só 2 dias
+  sandbox.state.workouts = savedMirrorOf(planNextWeek());
+  assert.equal(shouldAutoOpenCoachPlan(plan), true);
+});
+
+test('auto-open (caso 3): sessão adicionada ao plano → abre', () => {
+  const plan = planNextWeek();
+  plan.dias.push({ data: addDays(plan.semana, 5), tipo: 'recovery', km: 0, forca: false });
+  sandbox.state.workouts = savedMirrorOf(planNextWeek());
+  assert.equal(shouldAutoOpenCoachPlan(plan), true);
+});
+
+test('auto-open (caso 3): musculação junto removida no salvo → abre', () => {
+  const plan = planNextWeek();
+  const saved = savedMirrorOf(plan);
+  saved[2].steps = []; // z2 de 5km sem musculação no salvo
+  sandbox.state.workouts = saved;
+  assert.equal(shouldAutoOpenCoachPlan(plan), true);
+});
+
+test('auto-open: plano inválido → não abre', () => {
+  sandbox.state.workouts = [];
+  assert.equal(shouldAutoOpenCoachPlan({ semana: '2000-01-03', dias: [] }), false);
+  assert.equal(shouldAutoOpenCoachPlan(null), false);
+});
+
+test('auto-open: treinos já concluídos não contam como semana planejada', () => {
+  const plan = planNextWeek();
+  // As datas do plano já têm treino concluído → getCoachPlanSessions
+  // filtra tudo → nada para salvar → não abre.
+  sandbox.state.workouts = savedMirrorOf(plan).map(w => ({ ...w, planned: false, missed: false }));
+  assert.equal(shouldAutoOpenCoachPlan(plan), false);
+});
+
+test('auto-open: treino salvo de outra semana não conta', () => {
+  const plan = planNextWeek();
+  sandbox.state.workouts = savedMirrorOf(plan).map(w => ({ ...w, date: addDays(w.date, 7) }));
+  assert.equal(shouldAutoOpenCoachPlan(plan), true);
+});
+
+test('coachPlanMatchesSaved: igual em outra ordem → true; ignora caixa e espaços', () => {
+  const a = [{ date: '2026-12-14', type: 'z2', dist: 6, strength: false }];
+  const b = [{ date: ' 2026-12-14 ', type: 'Z2', dist: '6', strength: 0 }];
+  assert.equal(coachPlanMatchesSaved(a, b), true);
+});
+
+test('coachPlanMatchesSaved: distância, tipo ou força diferente → false', () => {
+  const base = [{ date: '2026-12-14', type: 'z2', dist: 6, strength: false }];
+  assert.equal(coachPlanMatchesSaved(base, [{ date: '2026-12-14', type: 'z2', dist: 8, strength: false }]), false);
+  assert.equal(coachPlanMatchesSaved(base, [{ date: '2026-12-14', type: 'interval', dist: 6, strength: false }]), false);
+  // No lado salvo não existe campo `strength` — a força vem do tipo ou
+  // dos passos de musculação (workoutHasStrength), como no app.
+  assert.equal(coachPlanMatchesSaved(base, [{ date: '2026-12-14', type: 'z2', dist: 6, steps: [{ icon: '💪', text: 'Musculação' }] }]), false);
+});
+
+test('coachPlanMatchesSaved: listas vazias são iguais; tamanho diferente é diferente', () => {
+  assert.equal(coachPlanMatchesSaved([], []), true);
+  assert.equal(coachPlanMatchesSaved([{ date: '2026-12-14', type: 'z2', dist: 6, strength: false }], []), false);
+});
+
+test('workoutHasStrength: tipo strength ou passo de musculação', () => {
+  assert.equal(workoutHasStrength({ type: 'strength', dist: 0, steps: [] }), true);
+  assert.equal(workoutHasStrength({ type: 'z2', dist: 6, steps: [{ icon: '💪', text: 'x' }] }), true);
+  assert.equal(workoutHasStrength({ type: 'z2', dist: 6, steps: [] }), false);
+  assert.equal(workoutHasStrength({ type: 'z2', dist: 6 }), false);
 });
