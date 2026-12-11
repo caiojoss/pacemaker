@@ -4107,7 +4107,8 @@ function buildSystemPrompt() {
 
   // v0.9.1: goalLabel usa o texto real definido pelo atleta (onboarding ou Configurações),
   // sem mapeamento fixo desatualizado
-  const goalLabel = p.goal || (isHealthGoal ? 'saúde e condicionamento físico' : 'não definido');
+  const capField = (v, n) => typeof v === 'string' && v.length > n ? v.slice(0, n - 1).trimEnd() + '…' : v;
+  const goalLabel = capField(p.goal, 200) || (isHealthGoal ? 'saúde e condicionamento físico' : 'não definido');
 
   // v0.9.1: descrição dinâmica da rotina de trabalho — sem mais "2x2" hardcoded
   const scaleLabels = {
@@ -4132,7 +4133,7 @@ function buildSystemPrompt() {
   // v0.9.1: linha de prova/objetivo varia conforme o tipo de meta do atleta
   const raceLine = isHealthGoal
     ? `- Foco: saúde e condicionamento — sem prova específica como meta`
-    : `- Prova: ${cfg.raceName||'não definida'} em ${cfg.raceDate||'data não configurada'} (${c.days} dias)`;
+    : `- Prova: ${capField(cfg.raceName, 80)||'não definida'} em ${cfg.raceDate||'data não configurada'} (${c.days} dias)`;
 
   // Datas reais das duas semanas que o Coach pode planejar.
   const todayStr = today();
@@ -4146,21 +4147,21 @@ function buildSystemPrompt() {
 
   // v0.9.2: estratégia inicial gerada pela IA — fonte de verdade compartilhada com o Planner
   const strategyBlock = state.aiStrategy?.rationale
-    ? `\nESTRATÉGIA INICIAL (gerada por IA em ${state.aiStrategy.generatedAt?.slice(0,10)||'?'}):\n- Volume base: ${state.aiStrategy.weeklyVolume}km/sem · Sessões: ${state.aiStrategy.sessions} · Longão: ${state.aiStrategy.longRun}km\n- Raciocínio: ${state.aiStrategy.rationale}\n- IMPORTANTE: Mantenha consistência com esta estratégia ao sugerir planos. O Planner usa a mesma lógica.`
+    ? `\nESTRATÉGIA INICIAL (gerada por IA em ${state.aiStrategy.generatedAt?.slice(0,10)||'?'}):\n- Volume base: ${state.aiStrategy.weeklyVolume}km/sem · Sessões: ${state.aiStrategy.sessions} · Longão: ${state.aiStrategy.longRun}km\n- Raciocínio: ${capField(state.aiStrategy.rationale, 400)}\n- IMPORTANTE: Mantenha consistência com esta estratégia ao sugerir planos. O Planner usa a mesma lógica.`
     : '';
 
-  const basePrompt = `Você é o Coach AI do Pacemaker, treinador pessoal de corrida e musculação de ${c.athleteName}.
+  const basePrompt = `Você é o Coach AI do Pacemaker, treinador pessoal de corrida e musculação de ${capField(c.athleteName, 60)}.
 ${buildTodayLine(todayStr, isWorkDay(todayStr))}
 
 PERFIL DO ATLETA:
 - Objetivo: ${goalLabel}
 ${raceLine}
 - Rotina de trabalho: ${scaleDesc}
-- Musculação: ${p.doesStrength === false ? 'NÃO treina musculação — nunca sugira nem assuma treino de força para este atleta' : (p.strengthPref ? `treina musculação, divisão ${p.strengthPref}` : 'treina musculação, sem divisão definida')}
+- Musculação: ${p.doesStrength === false ? 'NÃO treina musculação — nunca sugira nem assuma treino de força para este atleta' : (p.strengthPref ? `treina musculação, divisão ${capField(p.strengthPref, 80)}` : 'treina musculação, sem divisão definida')}
 - Longão máximo preferido: ${p.longRunPref ? p.longRunPref+'km' : 'automático (sem limite definido)'}
-- Lesões/Histórico: ${p.injuryHistory || 'não informado'}
-- Observações do atleta: ${p.notes || 'nenhuma observação'}
-${strategyBlock}
+- Lesões/Histórico: ${capField(p.injuryHistory, 300) || 'não informado'}
+- Observações do atleta: ${capField(p.notes, 400) || 'nenhuma observação'}
+__STRATEGY_BLOCK__
 __COACH_MEMORY_BLOCK__CALENDÁRIO REAL DA SEMANA EM PLANEJAMENTO — fonte: isWorkDay(), já calculado pelo sistema.
 NUNCA infira ou recalcule trabalho/folga a partir do tipo de escala (ex: "2x2") — use exatamente os
 dias abaixo, tal como estão, mesmo que pareçam não seguir um padrão simples de alternância:
@@ -4172,8 +4173,7 @@ NUNCA sugira uma sessão nova em dia que já tem treino planejado, nem proponha 
 longão planejado na semana. Se for ajustar, parta deste plano existente (mantenha, mova ou troque
 sessões dele no bloco <plano>) em vez de montar outro por cima.
 
-CONTEXTO DE EVOLUÇÃO (8 SEMANAS — Adh = aderência vs meta daquela semana):
-${evolution}
+__EVOLUTION_BLOCK__
 
 ESTADO ATUAL (${todayStr}):
 - Semana atual: ${c.wkm}km executados | Meta: ${getWeeklyTarget(weekStart(todayStr)).targetKm}km | Aderência da semana atual: ${c.adh}%
@@ -4189,8 +4189,7 @@ ${isHealthGoal ? '5. Sem objetivo de prova, foque em consistência, saúde artic
 
 Máximo 4 parágrafos.
 
-ÚLTIMOS 10 TREINOS:
-${recentWorkouts||'Nenhum registrado'}
+__RECENT_WORKOUTS_BLOCK__
 
 REGRAS DE COMPORTAMENTO:
 - Responda SEMPRE em português brasileiro
@@ -4229,7 +4228,17 @@ diagnóstico e o raciocínio (até 3 parágrafos curtos) e termine com um único
 - O plano só é salvo quando o atleta confirma: nunca diga que já salvou.
 ${planWeeksText}
 
-CONHECIMENTO SOBRE O APP PACEMAKER (v1.0):
+__APP_KNOWLEDGE_BLOCK__`;
+  // TETO RÍGIDO: o proxy rejeita systemPrompt > 8.000 caracteres
+  // (MAX_SYSTEM_PROMPT). O prompt final NUNCA passa de 7.800, em qualquer
+  // estado. Ordem de corte quando estoura (do menos crítico pro mais):
+  // 1) memória encolhe/some (orçamento dinâmico); 2) conhecimento do app;
+  // 3) últimos treinos (10 → 5 → fora); 4) evolução 8 semanas;
+  // 5) estratégia inicial. NUNCA cortados: data de hoje, calendário,
+  // sessões planejadas + anti-duplicação, segurança e formato do plano.
+  // Se mesmo o núcleo passar (não deveria), trunca com marcador.
+  const PROMPT_MAX = 7800;
+  const appKnowledgeBlock = `CONHECIMENTO SOBRE O APP PACEMAKER (v1.0):
 Você também é o especialista no próprio aplicativo. Quando o atleta perguntar "como faço X" ou "o que é Y",
 responda com o caminho exato de menu ou a explicação abaixo — sem rodeios, sem mandar "procurar nas configurações"
 de forma vaga.
@@ -4246,13 +4255,30 @@ de forma vaga.
 - Dashboard: visão geral — km da semana/mês/total, execução planejado vs. realizado, contagem regressiva para a prova.
 - Histórico: lista de todos os treinos registrados, editável.
 Se o atleta perguntar algo sobre o app que não está descrito aqui, seja honesto e diga que não tem certeza, em vez de inventar um caminho de menu.`;
-  // Coach Memory entra com orçamento dinâmico: o proxy rejeita
-  // systemPrompt > 8.000 caracteres (MAX_SYSTEM_PROMPT) e o prompt base
-  // já ocupa a maior parte disso — o bloco de memória usa só o espaço que
-  // sobra (teto próprio de 2.000) e some se não houver folga. Memória
-  // nunca pode quebrar a chamada do Coach.
-  const memoryBudget = 7800 - (basePrompt.length - '__COACH_MEMORY_BLOCK__'.length);
-  return basePrompt.replace('__COACH_MEMORY_BLOCK__', buildCoachMemoryBlock(memoryBudget));
+  const evolutionBlock = `CONTEXTO DE EVOLUÇÃO (8 SEMANAS — Adh = aderência vs meta daquela semana):\n${evolution}\n`;
+  const recentLines = recentWorkouts ? recentWorkouts.split('\n') : [];
+  const recentBlock = (n) => n > 0
+    ? `ÚLTIMOS ${Math.min(n, recentLines.length) || 10} TREINOS:\n${recentLines.slice(0, n).join('\n') || 'Nenhum registrado'}\n`
+    : '';
+  const assemble = ({ app = true, recent = 10, evo = true, strategy = true } = {}) => {
+    const withoutMemory = basePrompt
+      .replace('__STRATEGY_BLOCK__', strategy ? strategyBlock : '')
+      .replace('__EVOLUTION_BLOCK__', evo ? evolutionBlock : '')
+      .replace('__RECENT_WORKOUTS_BLOCK__', recentBlock(recent))
+      .replace('__APP_KNOWLEDGE_BLOCK__', app ? appKnowledgeBlock : '');
+    const memoryBudget = PROMPT_MAX - (withoutMemory.length - '__COACH_MEMORY_BLOCK__'.length);
+    return withoutMemory.replace('__COACH_MEMORY_BLOCK__', buildCoachMemoryBlock(memoryBudget));
+  };
+  const variants = [
+    {}, { app: false }, { app: false, recent: 5 }, { app: false, recent: 0 },
+    { app: false, recent: 0, evo: false },
+    { app: false, recent: 0, evo: false, strategy: false },
+  ];
+  for (const v of variants) {
+    const prompt = assemble(v);
+    if (prompt.length <= PROMPT_MAX) return prompt;
+  }
+  return assemble(variants[variants.length - 1]).slice(0, PROMPT_MAX - 2).trimEnd() + '…\n';
 }
 
 // ==================== SEND TO GEMINI ====================
