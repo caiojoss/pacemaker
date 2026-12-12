@@ -31,3 +31,9 @@ jobs:
 
       - name: Run lint
         run: npm run lint
+
+      - name: Audit dependencies (high+)
+        run: npm audit --audit-level=high
+
+      - name: Coverage report (informativo)
+        run: npm run coverage
