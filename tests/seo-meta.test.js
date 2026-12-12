@@ -16,7 +16,7 @@ test('SEO: title, description e canonical de produção', () => {
 
 test('SEO: Open Graph e Twitter card com imagem de compartilhamento', () => {
   assert.match(html, /property="og:title"/);
-  assert.match(html, /property="og:image" content="https:\/\/pacemaker-hazel\.vercel\.app\/og-image\.png"/);
+  assert.match(html, /property="og:image" content="https:\/\/pacemaker-hazel\.vercel\.app\/icon-512\.png"/);
   assert.match(html, /property="og:image:width" content="512"/);
   assert.match(html, /name="twitter:card" content="summary_large_image"/);
   assert.ok(fs.existsSync(path.join(root, 'icon-512.png')));
