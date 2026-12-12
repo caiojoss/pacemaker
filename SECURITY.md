@@ -1,7 +1,7 @@
 # Política de segurança
 
 ## Reportar vulnerabilidade
-Envie para [PREENCHER: e-mail de disclosure do mantenedor] com descrição,
+Envie para caiojosenovaes@gmail.com com descrição,
 impacto e passos de reprodução. Não abra issue pública com detalhe
 explorável antes da correção. Resposta inicial em até 7 dias.
 
