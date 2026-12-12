@@ -4,7 +4,15 @@ App de arquivo único (`index.html`) + proxy serverless (`api/`) + Firestore.
 Produção: https://pacemaker-hazel.vercel.app (deploy automático da `main`).
 
 ## Setup
-- Node >= 18. Sem dependências: não há `npm install`.
+- Node >= 18. O app não tem dependências de runtime; `npm install` só
+  instala as devDependencies de qualidade (ESLint/Prettier).
+- Lint: `npm run lint` (ESLint em `api/`, `scripts/`, `tests/`; o
+  `index.html` fica fora por enquanto). Erro de lint barra; warning é
+  dívida documentada (hoje: 6 `no-unused-vars`).
+- Formatação: Prettier com adoção gradual — `npm run format` formata o
+  código Node, mas **não** rode isso num PR comum (reformataria 21
+  arquivos de uma vez). `npm run format:check` cobre só os arquivos de
+  configuração por enquanto; ampliar o escopo é PR próprio.
 - Testes: `npm test` (node puro, `tests/*.test.js`). A suite precisa estar
   verde antes e depois da sua mudança; teste novo no padrão existente
   (extração verbatim de `index.html` quando testar função do app).

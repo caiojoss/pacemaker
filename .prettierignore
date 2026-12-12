@@ -1,0 +1,7 @@
+# Adoção gradual (issue #10): não reformatar o repo inteiro de uma vez.
+# index.html é a SPA de arquivo único — fora do Prettier por enquanto.
+index.html
+node_modules/
+backups/
+docs/
+*.md
