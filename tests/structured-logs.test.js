@@ -132,5 +132,7 @@ test('handler global: ruído conhecido não vira toast; listeners instalados', (
   assert.equal(toasts.length, 0);
   assert.ok(html.includes("window.addEventListener('error'"));
   assert.ok(html.includes("window.addEventListener('unhandledrejection'"));
-  assert.ok(!/@sentry|sentry\.io/i.test(html), 'SDK do Sentry não deve ser introduzido');
+  // Sentry introduzido na issue #14 (12/12/2026) com scrub de PII;
+  // cobertura própria em tests/sentry.test.js.
+  assert.ok(/Sentry\.init/.test(html), 'Sentry deve estar inicializado');
 });
