@@ -8,3 +8,5 @@ service-account*.json
 
 # Dependências locais (firebase-admin instalado só para rodar os scripts).
 node_modules/
+test-results/
+playwright-report/
