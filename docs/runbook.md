@@ -171,3 +171,16 @@ Procedimento completo em `docs/backup-firestore.md`. Resumo operacional:
 - **Teste de restore real** em projeto/banco separado (ver seção 6).
 - **Monitoramento/alertas:** hoje só existem Vercel Analytics/Speed Insights e logs das
   functions — não há uptime check, alerta nem rastreador de erros configurado.
+
+
+## Sentry (issue #14, desde 12/12/2026)
+
+- Org `pacemaker-av`, projeto `pacemaker`, plano Developer (gratuito).
+- Front carrega o bundle oficial pinado com SRI e inicializa com
+  `environment` (production/preview/local) e `release` do app.
+- Só erros: `tracesSampleRate: 0`, `sendDefaultPii: false`,
+  breadcrumbs descartados e `beforeSend` removendo usuário, request,
+  breadcrumbs e extra (e-mails e query strings redigidos na mensagem).
+- Alertas de novo issue chegam por e-mail ao Caio (padrão do Sentry).
+- Validação pós-merge: gerar erro de teste no Preview/staging e
+  conferir o issue no painel + e-mail de alerta.

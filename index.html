@@ -35,6 +35,9 @@
   window._resolveAuthReady = null;
   window.authReady = new Promise(resolve => { window._resolveAuthReady = resolve; });
 </script>
+<!-- Sentry (issue #14): monitoramento de erros do front. Bundle oficial
+     pinado com SRI; init logo abaixo, junto do handler global. -->
+<script src="https://browser.sentry-cdn.com/10.75.0/bundle.min.js" integrity="sha384-Yht61aP1Ubz8hWtSUlosvg1lra1xK9MDSRBygQambdRN1t3T2DMVvIHYAhm1kzt7" crossorigin="anonymous"></script>
 <script>
 // ── Handler global de erros (observabilidade sem Sentry) ─────────────────
 // Instalado no <head>, antes do módulo Firebase e do script principal,
@@ -56,6 +59,40 @@
 window._pmRelease = '1.0.0';
 window._pmEnv = /pacemaker-hazel\.vercel\.app$/.test(location.hostname) ? 'production'
   : (/\.vercel\.app$/.test(location.hostname) ? 'preview' : 'local');
+// Sentry: só erros (sem performance), sem PII. beforeSend remove usuário,
+// request, breadcrumbs e extra; beforeBreadcrumb descarta tudo (clique/console
+// podem carregar texto do usuário). O SDK captura via handlers globais dele;
+// pmHandleGlobalError abaixo cuida só de log enxuto + toast (sem duplicar).
+if (window.Sentry && typeof window.Sentry.init === 'function') {
+  try {
+    window.Sentry.init({
+      dsn: 'https://ebd18ba094ea37315890104f1ef8434f@o4512589314719744.ingest.us.sentry.io/4512589317734400',
+      environment: window._pmEnv || 'local',
+      release: window._pmRelease || 'local',
+      tracesSampleRate: 0,
+      sendDefaultPii: false,
+      beforeBreadcrumb: function () { return null; },
+      beforeSend: function (event) {
+        try {
+          delete event.user;
+          delete event.request;
+          delete event.breadcrumbs;
+          delete event.extra;
+          if (event.contexts) delete event.contexts.trace;
+          var scrub = function (s) {
+            return String(s || '')
+              .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]')
+              .replace(/([?&][^=\s&]+=)[^\s&]+/g, '$1[redacted]');
+          };
+          if (event.message) event.message = scrub(event.message);
+          var values = event.exception && event.exception.values;
+          if (values) values.forEach(function (v) { if (v && v.value) v.value = scrub(v.value); });
+        } catch (e) { /* scrub nunca pode derrubar o envio */ }
+        return event;
+      }
+    });
+  } catch (e) { /* Sentry fora do ar não pode quebrar o app */ }
+}
 window._pmGlobalErrorState = { lastToastAt: 0, toastCount: 0, lastSignature: '', lastSignatureAt: 0, handling: false };
 function pmHandleGlobalError(kind, err) {
   const st = window._pmGlobalErrorState;
