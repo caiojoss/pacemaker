@@ -114,8 +114,10 @@ import { getFunctions, httpsCallable }
 import { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken as getAppCheckToken }
   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app-check.js';
 
-// Firebase config — replace with your project values from console.firebase.google.com
-const FB_CONFIG = {
+// Firebase config — produção é o fallback seguro para qualquer hostname não
+// reconhecido. Preview da Vercel e desenvolvimento local usam staging para
+// nunca escrever dados de teste no projeto Firebase de produção.
+const FIREBASE_PRODUCTION_CONFIG = {
   apiKey:            "AIzaSyDxyRGvWDP4cSTUgkknKtnxNsJtxtjDux4",
   authDomain:        "pacemaker-85909.firebaseapp.com",
   projectId:         "pacemaker-85909",
@@ -123,6 +125,32 @@ const FB_CONFIG = {
   messagingSenderId: "724345484064",
   appId:             "1:724345484064:web:5935a46bef4e8a3754dd45"
 };
+
+const FIREBASE_STAGING_CONFIG = {
+  apiKey:            "AIzaSyDvf2GcuakpaHTC7PMCyKpeTUAs__hCE6E",
+  authDomain:        "pacemaker-staging.firebaseapp.com",
+  projectId:         "pacemaker-staging",
+  storageBucket:     "pacemaker-staging.firebasestorage.app",
+  messagingSenderId: "650799308502",
+  appId:             "1:650799308502:web:52c762caf67d70eac5f377"
+};
+
+function getFirebaseConfigForHostname(hostname) {
+  const normalized = typeof hostname === 'string' ? hostname.toLowerCase() : '';
+  const isStaging = normalized === 'localhost'
+    || normalized === '127.0.0.1'
+    || normalized.endsWith('-caiojoss-projects.vercel.app');
+  return {
+    config: isStaging ? FIREBASE_STAGING_CONFIG : FIREBASE_PRODUCTION_CONFIG,
+    isStaging,
+  };
+}
+// End Firebase config selection helpers.
+
+const firebaseConfigSelection = getFirebaseConfigForHostname(location.hostname);
+const FB_CONFIG = firebaseConfigSelection.config;
+const IS_STAGING_FIREBASE = firebaseConfigSelection.isStaging;
+if (IS_STAGING_FIREBASE) document.documentElement.dataset.firebaseEnvironment = 'staging';
 
 // ──────────────────────────────────────────────────────────────────────────
 // v0.9.2.1-LOCAL: Cloud Functions desativadas (projeto está no plano Spark).
@@ -153,7 +181,10 @@ const fbDb   = getFirestore(fbApp);
 const RECAPTCHA_ENTERPRISE_SITE_KEY = '6LeYckQuAAAAAE2K77urH-sS1i9TltWamZtZ8q7n';
 let fbAppCheck = null;
 try {
-  if (RECAPTCHA_ENTERPRISE_SITE_KEY) {
+  // A chave atual do App Check pertence ao domínio de produção. Em staging,
+  // não inicializamos o provider nem enviamos token; o backend Preview roda
+  // com APP_CHECK_ENFORCE desativado.
+  if (!IS_STAGING_FIREBASE && RECAPTCHA_ENTERPRISE_SITE_KEY) {
     fbAppCheck = initializeAppCheck(fbApp, {
       provider: new ReCaptchaEnterpriseProvider(RECAPTCHA_ENTERPRISE_SITE_KEY),
       isTokenAutoRefreshEnabled: true,
@@ -777,6 +808,8 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--d
 .divider{height:0.5px;background:var(--border);margin:16px 0}
 /* TOAST */
 #toast{position:fixed;bottom:calc(90px + var(--safe-bot));left:50%;transform:translateX(-50%) translateY(20px);background:var(--teal);color:#0a0a0f;padding:10px 18px;border-radius:20px;font-size:12px;font-weight:700;z-index:300;opacity:0;transition:opacity 0.3s,transform 0.3s,background-color 0.15s;white-space:nowrap}
+#staging-badge{display:none;position:fixed;top:calc(10px + var(--safe-top));right:10px;z-index:400;padding:4px 7px;border:1px solid rgba(255,196,82,.65);border-radius:999px;background:rgba(42,31,9,.92);color:#ffc452;font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.12em;pointer-events:none}
+html[data-firebase-environment="staging"] #staging-badge{display:block}
 /* v1.0 (UX P0): toast diferenciado por tipo — antes, "Treino salvo!" e um
    erro de sincronização usavam exatamente o mesmo componente verde-teal.
    Cor volta a ter significado fixo (ver Design System): teal=sucesso,
@@ -1172,6 +1205,7 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
 </style>
 </head>
 <body>
+<div id="staging-badge" aria-label="Ambiente de staging">STAGING</div>
 <div id="app">
   <!-- Mobile header (hidden on desktop) -->
   <div class="app-header">
