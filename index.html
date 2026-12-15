@@ -2681,12 +2681,29 @@ function setBarFill(id, pct) {
   el.style.transform = `scaleX(${clamped/100})`;
 }
 function isWorkDay(dateStr) {
-  if(!state.config.scaleStart) return [1,2].includes(new Date(dateStr+'T12:00:00').getDay());
-  const start = new Date(state.config.scaleStart+'T12:00:00');
-  const d = new Date(dateStr+'T12:00:00');
-  const diff = Math.floor((d-start)/(1000*60*60*24));
-  const phase = ((diff%4)+4)%4;
-  return phase < 2;
+  const cfg = state.config || {};
+  const day = new Date(dateStr+'T12:00:00').getDay(); // 0=Dom .. 6=Sáb
+  switch(cfg.workSchedule) {
+    case '5x2': return day >= 1 && day <= 5; // seg–sex
+    case '6x1': return day >= 1 && day <= 6; // seg–sáb
+    case 'custom': return (cfg.customWorkDays || []).map(String).includes(String(day));
+    case '12x36': {
+      if(!cfg.scaleStart) return [1,2].includes(day);
+      const start12 = new Date(cfg.scaleStart+'T12:00:00');
+      const diff12 = Math.floor((new Date(dateStr+'T12:00:00')-start12)/(1000*60*60*24));
+      return ((diff12%2)+2)%2 === 0; // dia sim, dia não a partir de scaleStart
+    }
+    case '2x2':
+    default: {
+      // 2x2 e sem escala definida: rotação atual a partir de scaleStart
+      if(!cfg.scaleStart) return [1,2].includes(day);
+      const start = new Date(cfg.scaleStart+'T12:00:00');
+      const d = new Date(dateStr+'T12:00:00');
+      const diff = Math.floor((d-start)/(1000*60*60*24));
+      const phase = ((diff%4)+4)%4;
+      return phase < 2;
+    }
+  }
 }
 
 // ==================== WORKOUT STATE ENGINE ====================
