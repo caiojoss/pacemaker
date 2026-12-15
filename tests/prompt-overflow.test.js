@@ -29,6 +29,9 @@ const sources = [
   extract(/function formatDateBR\(dateStr\) \{[\s\S]*?\n\}/, 'formatDateBR()'),
   extract(/function buildTodayLine\(todayStr, isWork\) \{[\s\S]*?\n\}/, 'buildTodayLine()'),
   extract(/function buildPlannedSessionsBlock\(workouts, todayStr, endStr\) \{[\s\S]*?\n\}/, 'buildPlannedSessionsBlock()'),
+  extract(/function normalizeHealthCheckins\([\s\S]*?\n\}/, 'normalizeHealthCheckins()'),
+  extract(/function healthHistoryList\([\s\S]*?\n\}/, 'healthHistoryList()'),
+  extract(/function buildHealthCoachBlock\([\s\S]*?\n\}/, 'buildHealthCoachBlock()'),
   extract(/function buildSystemPrompt\(\) \{[\s\S]*?\n\}/, 'buildSystemPrompt()'),
   extract(/const COACH_MEMORY_MAX_FACTS[\s\S]*?function buildCoachMemoryBlock\(budget\) \{[\s\S]*?\n\}/, 'Coach Memory'),
 ];
