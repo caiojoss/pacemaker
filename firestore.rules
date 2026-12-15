@@ -54,6 +54,7 @@ service cloud.firestore {
           'aiStrategy',      // map|null — estratégia gerada pelo Coach
           'weeklyTargets',   // map — meta semanal por semana (chave = segunda)
           'healthCheckins',  // map — check-in diário (chave = AAAA-MM-DD)
+          'nutritionDays',   // map — refeições/hidratação por dia (Food)
           'geminiKeyEncrypted' // LEGADO — chave Gemini cifrada (pré-Security
                                // Sprint). O app não grava mais; só apaga
                                // (limpeza preguiçosa). Ver regra de update:
@@ -91,6 +92,8 @@ service cloud.firestore {
             || (data.weeklyTargets is map && data.weeklyTargets.size() <= 1000))
         && (!('healthCheckins' in data)
             || (data.healthCheckins is map && data.healthCheckins.size() <= 1000))
+        && (!('nutritionDays' in data)
+            || (data.nutritionDays is map && data.nutritionDays.size() <= 1000))
         && (!('geminiKeyEncrypted' in data)
             || data.geminiKeyEncrypted == null
             || (data.geminiKeyEncrypted is string
@@ -367,4 +370,16 @@ service cloud.firestore {
 //             pain: 0, updatedAt: '2026-12-15T12:00:00.000Z' } }.
 // 46. [DENY]  Usuário Google (uid "U1") atualiza users/U1 com
 //             healthCheckins: "muito" (tipo errado) ou mapa gigante
+//             (> 1000 dias).
+// ===========================================================================
+// 47. [ALLOW] Usuário Google (uid "U1") atualiza users/U1 com
+//             nutritionDays: { '2026-12-15': { meals: [{ id: 'meal-1',
+//             type: 'almoco', items: [{ name: 'Arroz', grams: 150,
+//             kcal: 195, protein: 4, carbs: 42, fat: 0.5 }], total: {
+//             grams: 150, kcal: 195, protein: 4, carbs: 42, fat: 0.5 },
+//             confidence: 0.9, assumptions: [], createdAt:
+//             '2026-12-15T15:00:00.000Z' }], waterMl: 250, updatedAt:
+//             '2026-12-15T15:00:00.000Z' } }.
+// 48. [DENY]  Usuário Google (uid "U1") atualiza users/U1 com
+//             nutritionDays: "muito" (tipo errado) ou mapa gigante
 //             (> 1000 dias).

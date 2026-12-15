@@ -60,6 +60,7 @@ test('rules users: cada campo do payload tem checagem de tipo', () => {
     aiStrategy: /data\.aiStrategy == null[\s\S]*?data\.aiStrategy is map/,
     weeklyTargets: /data\.weeklyTargets is map/,
     healthCheckins: /data\.healthCheckins is map/,
+    nutritionDays: /data\.nutritionDays is map/,
   };
   for (const field of payloadFields()) {
     assert.ok(expected[field], `sem expectativa de tipo para ${field} neste teste`);

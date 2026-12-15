@@ -72,8 +72,8 @@ test('home tem preview do dia e cards Ritmo/Food/Health honestos', () => {
   assert.match(html, /<em>ritmo<\/em>/);
   assert.match(html, /<em>food<\/em>/);
   assert.match(html, /<em>health<\/em>/);
-  // Food segue "em breve" (fase própria); Health virou check-in na fase 2
-  assert.equal((html.match(/EM BREVE/g) || []).length, 1);
+  // Health virou check-in na fase 2 e Food tela real na fase 3
+  assert.equal((html.match(/EM BREVE/g) || []).length, 0);
   assert.match(html, /id="db-health-card"/);
   // Ritmo leva ao Coach existente
   assert.match(html, /db-v2-feed-card" onclick="goTo\('sec-coach'\)"/);
