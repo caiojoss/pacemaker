@@ -1229,6 +1229,24 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
 #sec-dashboard .db-v2-context-copy{max-width:650px;margin:14px 0 18px;color:#d0d4c9;font-family:var(--display);font-size:14px;line-height:1.75}
 #sec-dashboard .db-v2-context-foot{display:flex;align-items:center;justify-content:space-between;gap:14px}
 #sec-dashboard .db-v2-coach-cta{display:flex;align-items:center;gap:10px;padding:8px 10px;color:var(--accent);font-family:var(--mono);font-size:9px;letter-spacing:.06em}
+
+/* Home feed (fase 1) — preview do dia + cards Ritmo/Food/Health, mesma estética db-v2. */
+#sec-dashboard .db-v2-today-title{color:var(--text);font-family:var(--display);font-size:clamp(24px,3.4vw,36px);font-weight:750;letter-spacing:-.06em;line-height:1.05}
+#sec-dashboard .db-v2-today-items{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+#sec-dashboard .db-v2-today-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--r-card);background:rgba(255,255,255,.02)}
+#sec-dashboard .db-v2-today-item strong{color:var(--text);font-family:var(--display);font-size:14px;font-weight:700}
+#sec-dashboard .db-v2-today-item span{color:var(--text2);font-family:var(--mono);font-size:10px;letter-spacing:.04em;text-align:right}
+#sec-dashboard .db-v2-feed-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#sec-dashboard .db-v2-feed-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:16px;border:1px solid var(--border);border-radius:var(--r-card);background:rgba(255,255,255,.02);color:var(--text);text-align:left;cursor:pointer;transition:border-color 180ms var(--ease-out),background-color 180ms var(--ease-out)}
+#sec-dashboard .db-v2-feed-card:hover{border-color:rgba(197,243,106,.35);background:rgba(197,243,106,.04)}
+#sec-dashboard .db-v2-feed-card.is-soon{cursor:default;opacity:.72}
+#sec-dashboard .db-v2-feed-card.is-soon:hover{border-color:var(--border);background:rgba(255,255,255,.02)}
+#sec-dashboard .db-v2-feed-name{font-family:var(--display);font-size:17px;font-weight:750;letter-spacing:-.03em}
+#sec-dashboard .db-v2-feed-name em{color:var(--accent);font-style:normal}
+#sec-dashboard .db-v2-feed-desc{color:var(--text2);font-size:12px;line-height:1.55}
+#sec-dashboard .db-v2-feed-tag{margin-top:auto;color:var(--accent);font-family:var(--mono);font-size:8px;letter-spacing:.14em}
+#sec-dashboard .db-v2-feed-card.is-soon .db-v2-feed-tag{color:var(--text3)}
+@media(max-width:899px){#sec-dashboard .db-v2-feed-grid{grid-template-columns:1fr}}
 #sec-dashboard .db-v2-legacy{display:none!important}
 @media(min-width:900px){
   .desktop-main:has(#sec-dashboard.active){grid-template-columns:minmax(0,1fr)!important}
@@ -1359,6 +1377,38 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
             <div class="db-v2-countdown" id="db-days">--</div>
           </div>
         </div>
+
+
+        <section class="db-v2-block db-v2-today" id="db-today-card" aria-labelledby="db-today-heading">
+          <div class="db-v2-block-head">
+            <div class="db-v2-label" id="db-today-heading">HOJE</div>
+            <div class="db-v2-date" id="db-today-date">—</div>
+          </div>
+          <div class="db-v2-today-title" id="db-today-title"><span class="pm-skeleton pm-skeleton-title" style="width:45%" aria-hidden="true"></span></div>
+          <div class="db-v2-workout-detail" id="db-today-detail"></div>
+          <div class="db-v2-today-items" id="db-today-items"></div>
+          <button class="btn btn-primary db-v2-cta" id="db-today-cta" onclick="goTo('sec-planner')">VER NO PLANNER <span aria-hidden="true">→</span></button>
+        </section>
+
+        <section class="db-v2-block db-v2-feed" aria-label="Ritmo, Food e Health">
+          <div class="db-v2-feed-grid">
+            <button type="button" class="db-v2-feed-card" onclick="goTo('sec-coach')">
+              <span class="db-v2-feed-name"><em>ritmo</em></span>
+              <span class="db-v2-feed-desc">Seu plano e suas próximas ideias de treino, com o Coach.</span>
+              <span class="db-v2-feed-tag">ABRIR COACH →</span>
+            </button>
+            <div class="db-v2-feed-card is-soon" aria-disabled="true">
+              <span class="db-v2-feed-name"><em>food</em></span>
+              <span class="db-v2-feed-desc">Registre refeições e acompanhe sua alimentação.</span>
+              <span class="db-v2-feed-tag">EM BREVE</span>
+            </div>
+            <div class="db-v2-feed-card is-soon" aria-disabled="true">
+              <span class="db-v2-feed-name"><em>health</em></span>
+              <span class="db-v2-feed-desc">Como você está se sentindo com o treino, dia a dia.</span>
+              <span class="db-v2-feed-tag">EM BREVE</span>
+            </div>
+          </div>
+        </section>
 
         <section class="db-v2-block db-v2-next" id="db-next-card" aria-labelledby="db-next-heading">
           <div class="db-v2-block-head">
@@ -2906,6 +2956,86 @@ function nextSuggestedWorkout(now = new Date()) {
     .sort((a,b) => a.date.localeCompare(b.date))[0] || null;
 }
 
+
+// ==================== HOME FEED — PREVIEW DO DIA ====================
+// Lógica pura (testável): classifica o dia a partir dos registros reais do
+// Planner (state.workouts). Não inventa sessão: sem registro hoje e sem
+// plano na semana => 'none'; com plano na semana e nada hoje => descanso
+// do plano; registro de descanso explícito => descanso.
+function buildTodayPreview(workouts, dateStr) {
+  const restTypes = new Set(['rest','off','dayoff','rest-day','descanso','folga']);
+  const list = Array.isArray(workouts) ? workouts : [];
+  const isRest = w => !!w && !!w.type && restTypes.has(String(w.type).toLowerCase());
+  const todays = list.filter(w => w && w.date === dateStr);
+  const planned = todays.filter(w => !!w.planned && !isRest(w));
+  const completed = todays.filter(w => !w.planned && !w.missed && !w.adjusted_from && !isRest(w));
+  if (planned.length || completed.length) return { kind: 'workout', planned, completed };
+  if (todays.some(w => !!w.planned && isRest(w))) return { kind: 'rest', planned: [], completed: [] };
+  // Semana (seg–dom) que contém dateStr, em UTC para não depender de fuso.
+  const d = new Date(dateStr + 'T12:00:00Z');
+  if (!isNaN(d)) {
+    const dow = d.getUTCDay();
+    const monday = new Date(d); monday.setUTCDate(d.getUTCDate() + (dow === 0 ? -6 : 1 - dow));
+    const sunday = new Date(monday); sunday.setUTCDate(monday.getUTCDate() + 6);
+    const iso = x => x.toISOString().split('T')[0];
+    const weekHasPlan = list.some(w => w && !!w.planned && !isRest(w) && w.date >= iso(monday) && w.date <= iso(sunday));
+    if (weekHasPlan) return { kind: 'rest', planned: [], completed: [] };
+  }
+  return { kind: 'none', planned: [], completed: [] };
+}
+
+function renderTodayPreview() {
+  const titleEl = document.getElementById('db-today-title');
+  if (!titleEl) return;
+  const detailEl = document.getElementById('db-today-detail');
+  const itemsEl = document.getElementById('db-today-items');
+  const dateEl = document.getElementById('db-today-date');
+  const ctaEl = document.getElementById('db-today-cta');
+  const todayStr = today();
+  const preview = buildTodayPreview(state.workouts, todayStr);
+  const weekdayNames = ['DOMINGO','SEGUNDA','TERÇA','QUARTA','QUINTA','SEXTA','SÁBADO'];
+  const monthShortNames = ['JAN','FEV','MAR','ABR','MAI','JUN','JUL','AGO','SET','OUT','NOV','DEZ'];
+  const dt = new Date(todayStr + 'T12:00:00');
+  if (dateEl) dateEl.textContent = `${weekdayNames[dt.getDay()]} · ${String(dt.getDate()).padStart(2,'0')} ${monthShortNames[dt.getMonth()]}`;
+  if (itemsEl) itemsEl.innerHTML = '';
+  const addItem = (w, tag) => {
+    if (!itemsEl) return;
+    const row = document.createElement('div');
+    row.className = 'db-v2-today-item';
+    const name = document.createElement('strong');
+    name.textContent = typeLabel(w.type, w);
+    const meta = document.createElement('span');
+    const parts = [];
+    if (Number(w.dist) > 0) parts.push(`${Number(w.dist).toFixed(1)} KM`);
+    if (w.duration) parts.push(`${w.duration} MIN`);
+    if (w.pace) parts.push(String(w.pace));
+    parts.push(tag);
+    meta.textContent = parts.join(' · ');
+    row.append(name, meta);
+    itemsEl.appendChild(row);
+  };
+  if (preview.kind === 'workout') {
+    const total = preview.planned.length + preview.completed.length;
+    titleEl.textContent = preview.completed.length && !preview.planned.length
+      ? 'Treino feito hoje'
+      : total > 1 ? `${total} sessões hoje` : 'Treino de hoje';
+    if (detailEl) detailEl.textContent = preview.completed.length
+      ? 'Registrado no seu histórico. Bom trabalho.'
+      : 'Planejado para hoje no Planner.';
+    preview.planned.forEach(w => addItem(w, 'PLANEJADO'));
+    preview.completed.forEach(w => addItem(w, 'FEITO'));
+    if (ctaEl) { ctaEl.innerHTML = 'VER NO PLANNER <span aria-hidden="true">→</span>'; ctaEl.onclick = () => openDayDrawer(todayStr); }
+  } else if (preview.kind === 'rest') {
+    titleEl.textContent = 'Dia de descanso';
+    if (detailEl) detailEl.textContent = 'Nenhuma sessão no plano de hoje. Recuperação também é treino.';
+    if (ctaEl) { ctaEl.innerHTML = 'VER A SEMANA <span aria-hidden="true">→</span>'; ctaEl.onclick = () => goTo('sec-planner'); }
+  } else {
+    titleEl.textContent = 'Sem plano para hoje';
+    if (detailEl) detailEl.textContent = 'Ainda não há sessões planejadas nesta semana.';
+    if (ctaEl) { ctaEl.innerHTML = 'PLANEJAR COM O COACH <span aria-hidden="true">→</span>'; ctaEl.onclick = () => goTo('sec-coach'); }
+  }
+}
+
 // ==================== RENDER DASHBOARD ====================
 function renderWeeklyReport() {
   const c = buildCoachContext();
@@ -3009,6 +3139,7 @@ function renderDashboardBase() {
 
   // Weekly Report card (existia antes do v0.8.5 — restaurado)
   renderWeeklyReport();
+  renderTodayPreview();
 
   // Countdown — v0.9.1: card só aparece se houver prova E objetivo não for "saúde e condicionamento"
   const rc = state.config.raceDate;
