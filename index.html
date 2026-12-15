@@ -1719,7 +1719,6 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
           <label class="form-label">Escala</label>
           <select class="form-select" id="cfg-scale-select" onchange="updateScaleFieldsVisibility()">
             <option value="5x2">5x2 (Segunda a Sexta)</option>
-            <option value="6x1">6x1</option>
             <option value="2x2">2x2</option>
             <option value="12x36">12x36</option>
             <option value="custom">Personalizada</option>
@@ -2288,7 +2287,7 @@ function migrateLegacyStravaTokens() {
 // correspondente em SCHEMA_MIGRATIONS (chave = versão de DESTINO; o
 // passo migra de chave-1 para chave). Passos devem ser idempotentes
 // (rodar 2x = rodar 1x) e nunca apagar dados que não entendem.
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const SCHEMA_MIGRATIONS = {
   // 0 -> 1: formaliza os backfills que já rodavam soltos em load()
@@ -2319,6 +2318,16 @@ const SCHEMA_MIGRATIONS = {
         generatedAt: s.athleteProfile?.updatedAt || new Date().toISOString(),
         status: 'ACTIVE'
       };
+    }
+  },
+  // 1 -> 2: escala 6x1 removida (EC 141/2026: proibida a partir de
+  // 16/12/2026). Quem tinha '6x1' salvo migra para 'custom' seg–sáb,
+  // preservando exatamente os dias de trabalho que já tinha — a pessoa
+  // ajusta em Configurações quando a rotina real mudar.
+  2: function migrateToV2(s) {
+    if(s.config && s.config.workSchedule === '6x1') {
+      s.config.workSchedule = 'custom';
+      s.config.customWorkDays = ['1','2','3','4','5','6']; // seg–sáb
     }
   }
 };
@@ -2685,7 +2694,6 @@ function isWorkDay(dateStr) {
   const day = new Date(dateStr+'T12:00:00').getDay(); // 0=Dom .. 6=Sáb
   switch(cfg.workSchedule) {
     case '5x2': return day >= 1 && day <= 5; // seg–sex
-    case '6x1': return day >= 1 && day <= 6; // seg–sáb
     case 'custom': return (cfg.customWorkDays || []).map(String).includes(String(day));
     case '12x36': {
       if(!cfg.scaleStart) return [1,2].includes(day);
@@ -4176,7 +4184,7 @@ function updateGeminiBadge() {
 // state.config:
 //   - goalType         → decide se prompt fala de prova ou de saúde/condicionamento
 //   - raceName/raceDate → linha "Prova" (omitida se goalType === 'health')
-//   - workSchedule     → linha "Rotina de trabalho" (5x2/6x1/2x2/12x36/custom)
+//   - workSchedule     → linha "Rotina de trabalho" (5x2/2x2/12x36/custom)
 //   - weekGoal         → linha "Meta" no estado atual
 //
 // Tudo isso é montado em buildSystemPrompt() e enviado como system_instruction
@@ -4226,7 +4234,6 @@ function buildSystemPrompt() {
   // v0.9.1: descrição dinâmica da rotina de trabalho — sem mais "2x2" hardcoded
   const scaleLabels = {
     '5x2': '5x2 (trabalha de segunda a sexta)',
-    '6x1': '6x1 (6 dias de trabalho, 1 de folga)',
     '2x2': '2x2 (2 dias de trabalho, 2 dias de folga)',
     '12x36': '12x36 (1 dia de trabalho, 36h de folga)',
     'custom': 'rotina personalizada'
@@ -6587,8 +6594,8 @@ const mockResponses = [
     reply(){ return `Configurações → Memória do Atleta — peso e altura ficam logo no topo, em "Dados pessoais".`; }},
   { keys:['data da prova','nome da prova','alterar prova','mudar prova'],
     reply(){ return `Configurações → Memória do Atleta → Dados da prova.`; }},
-  { keys:['rotina de trabalho','minha escala','mudar escala','2x2','5x2','6x1','12x36'],
-    reply(){ return `Configurações → Memória do Atleta → Rotina de trabalho. Dá pra trocar a escala (5x2, 6x1, 2x2, 12x36 ou personalizada) a qualquer momento.`; }},
+  { keys:['rotina de trabalho','minha escala','mudar escala','2x2','5x2','12x36'],
+    reply(){ return `Configurações → Memória do Atleta → Rotina de trabalho. Dá pra trocar a escala (5x2, 2x2, 12x36 ou personalizada) a qualquer momento.`; }},
   { keys:['volume semanal','meta semanal','meta mensal','alterar volume'],
     reply(){ return `Configurações → Memória do Atleta → Metas de volume.`; }},
   { keys:['sincronizar strava','conectar strava','strava'],
@@ -6674,7 +6681,7 @@ function quickMsg(text) { document.getElementById('chat-input').value=text; send
 // ==================== SETTINGS ====================
 // v1.0: Memória do Atleta é o único local de edição destes dados (single source
 // of truth). Nada disso aparece mais em Dashboard/Planner/Weekly Reports.
-const SCALE_LABELS = { '5x2':'5x2 (Segunda a Sexta)', '6x1':'6x1', '2x2':'2x2', '12x36':'12x36', 'custom':'Personalizada' };
+const SCALE_LABELS = { '5x2':'5x2 (Segunda a Sexta)', '2x2':'2x2', '12x36':'12x36', 'custom':'Personalizada' };
 
 // v1.0: card retrátil — fechado por padrão, para não ocupar a tela logo de cara.
 function toggleAthleteMemory() {
@@ -9483,7 +9490,6 @@ drawerOverlay.querySelector('.drawer').addEventListener('touchend',e=>{
         <div class="ob-label">Como é a sua rotina de trabalho?</div>
         <div class="ob-chips" id="ob-scale-chips">
           <div class="ob-chip sel" data-val="5x2" onclick="selectScaleChip(this)">5x2 (Segunda a Sexta)</div>
-          <div class="ob-chip" data-val="6x1" onclick="selectScaleChip(this)">6x1</div>
           <div class="ob-chip" data-val="2x2" onclick="selectScaleChip(this)">2x2</div>
           <div class="ob-chip" data-val="12x36" onclick="selectScaleChip(this)">12x36</div>
           <div class="ob-chip" data-val="custom" onclick="selectScaleChip(this)">Personalizada</div>
@@ -10177,7 +10183,7 @@ async function fetchStrategyTextViaProxy(prompt) {
 // ── Estratégia inicial via proxy ──
 async function generateInitialTrainingStrategyViaProxy(data, weekKm) {
   const scaleLabels = {
-    '5x2':'5x2 (segunda a sexta)', '6x1':'6x1', '2x2':'2x2 (2 dias trab / 2 folga)',
+    '5x2':'5x2 (segunda a sexta)', '2x2':'2x2 (2 dias trab / 2 folga)',
     '12x36':'12x36', 'custom':'rotina personalizada'
   };
   const raceLabels = {marathon:'Maratona',half:'Meia Maratona','10k':'10 km','5k':'5 km',health:'Saúde e Condicionamento'};

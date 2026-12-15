@@ -57,11 +57,11 @@ function legacyState() {
   };
 }
 
-test('migrateState 0->1: backfills existentes e carimbo', () => {
+test('migrateState 0->2: backfills existentes e carimbo', () => {
   const { migrateState, SCHEMA_VERSION } = makeSandbox();
   const s = migrateState(legacyState());
-  assert.equal(SCHEMA_VERSION, 1);
-  assert.equal(s.schemaVersion, 1);
+  assert.equal(SCHEMA_VERSION, 2);
+  assert.equal(s.schemaVersion, 2);
   assert.equal(s.athleteProfile.doesStrength, true);
   assert.deepEqual(plain(s.coachMemory), { summary: '', facts: [], updatedAt: '', version: 1 });
   assert.deepEqual(plain(s.strategyCycle), {
@@ -112,7 +112,7 @@ test('migrateState: não sobrescreve valores já definidos', () => {
 
 test('migrateState: já na versão atual é no-op', () => {
   const { migrateState } = makeSandbox();
-  const s = { schemaVersion: 1, athleteProfile: {}, onboardingDone: true, config: {} };
+  const s = { schemaVersion: 2, athleteProfile: {}, onboardingDone: true, config: {} };
   const before = plain(s);
   migrateState(s);
   assert.deepEqual(plain(s), before); // sem backfill: carimbo diz que já rodou
@@ -138,7 +138,7 @@ test('migrateState: schemaVersion inválido conta como 0', () => {
     const s = legacyState();
     s.schemaVersion = bad;
     migrateState(s);
-    assert.equal(s.schemaVersion, 1, `schemaVersion=${String(bad)} deveria migrar para 1`);
+    assert.equal(s.schemaVersion, 2, `schemaVersion=${String(bad)} deveria migrar para 2`);
     assert.equal(s.athleteProfile.doesStrength, true);
   }
 });
@@ -152,7 +152,7 @@ test('migrateState: entradas degeneradas não quebram', () => {
   assert.equal(migrateState(arr), arr);
   // Documento de nuvem parcial (subconjunto de campos, sem config/perfil).
   const partial = migrateState({ workouts: [], onboardingDone: false });
-  assert.equal(partial.schemaVersion, 1);
+  assert.equal(partial.schemaVersion, 2);
   assert.deepEqual(plain(partial.coachMemory), { summary: '', facts: [], updatedAt: '', version: 1 });
   assert.equal(partial.strategyCycle, undefined); // sem onboarding, sem backfill
 });
@@ -173,4 +173,16 @@ test('guardas: SCHEMA_VERSION única e migrateState aplicado nos loads', () => {
   assert.match(html, /const data = migrateState\(snap\.data\(\)\);/);
   // buildCloudPayload carimba sem nunca rebaixar versão futura.
   assert.match(html, /schemaVersion: Math\.max\(SCHEMA_VERSION, state\.schemaVersion \|\| 0\),/);
+});
+
+test('migrateState 1->2: 6x1 salvo vira custom seg–sáb (EC 141/2026)', () => {
+  const { migrateState } = makeSandbox();
+  const s = migrateState({ schemaVersion: 1, config: { workSchedule: '6x1', customWorkDays: [] } });
+  assert.equal(s.schemaVersion, 2);
+  assert.equal(s.config.workSchedule, 'custom');
+  assert.deepEqual(plain(s.config.customWorkDays), ['1', '2', '3', '4', '5', '6']);
+  // Outras escalas intactas.
+  const t = migrateState({ schemaVersion: 1, config: { workSchedule: '2x2', customWorkDays: ['1'] } });
+  assert.equal(t.config.workSchedule, '2x2');
+  assert.deepEqual(plain(t.config.customWorkDays), ['1']);
 });
