@@ -118,6 +118,6 @@ test('guarda: card Health não é mais EM BREVE e sync inclui healthCheckins', (
   assert.match(html, /toggleHealthCheckin\(\)/);
   assert.match(html, /healthCheckins: normalizeHealthCheckins\(state\.healthCheckins\)/);
   assert.match(html, /data\.healthCheckins/);
-  // Food continua em breve (fase própria); só um EM BREVE resta nos cards.
-  assert.equal((html.match(/EM BREVE/g) || []).length, 1);
+  // Food virou tela real na fase 3; nenhum EM BREVE resta nos cards.
+  assert.equal((html.match(/EM BREVE/g) || []).length, 0);
 });
