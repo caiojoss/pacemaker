@@ -24,6 +24,7 @@ function extract(pattern, label) {
 
 const sendToCoachSrc = extract(/async function sendToCoach\(userText\) \{[\s\S]*?\n\}/, 'sendToCoach()');
 const sendMockSrc = extract(/async function sendMock\(text\) \{[\s\S]*?\n\}/, 'sendMock()');
+const renderChatTextSrc = extract(/function renderChatText\(text\) \{[\s\S]*?\n\}/, 'renderChatText()');
 const renderChatMsgsSrc = extract(/function renderChatMsgs\(\) \{[\s\S]*?\n\}/, 'renderChatMsgs()');
 
 // Sandbox novo por teste: `behavior` controla navigator.onLine, o que o
@@ -127,6 +128,7 @@ test('offline → mock marcado com offline:true e proxy nem é chamado', async (
 test('renderChatMsgs: mensagem offline mostra o aviso; mensagem normal não', () => {
   const { sandbox, chatEl } = makeSandbox();
   // renderChatMsgs de verdade (extraído verbatim), no lugar do stub.
+  vm.runInContext(renderChatTextSrc, sandbox);
   vm.runInContext(renderChatMsgsSrc, sandbox);
   sandbox.state.chatHistory = [
     { role: 'coach', text: 'resposta canned', offline: true },
