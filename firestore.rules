@@ -21,7 +21,7 @@ service cloud.firestore {
     // grava hoje (index.html) + o campo legado geminiKeyEncrypted (ver
     // abaixo). Conferido no histórico completo do repo (todos os commits
     // de index.html): nenhum outro campo de topo já foi gravado pelo app
-    // em users/{uid} — os 11 atuais + geminiKeyEncrypted são o universo
+    // em users/{uid} — os 12 atuais + geminiKeyEncrypted são o universo
     // conhecido. Se buildCloudPayload() ganhar um campo novo, esta lista
     // precisa ganhar o campo JUNTO (o teste tests/firestore-rules.test.js
     // reprova se os dois divergirem) e as rules precisam ser republicadas
@@ -53,6 +53,7 @@ service cloud.firestore {
           'onboardingDone',  // bool — onboarding concluído
           'aiStrategy',      // map|null — estratégia gerada pelo Coach
           'weeklyTargets',   // map — meta semanal por semana (chave = segunda)
+          'healthCheckins',  // map — check-in diário (chave = AAAA-MM-DD)
           'geminiKeyEncrypted' // LEGADO — chave Gemini cifrada (pré-Security
                                // Sprint). O app não grava mais; só apaga
                                // (limpeza preguiçosa). Ver regra de update:
@@ -88,6 +89,8 @@ service cloud.firestore {
             || (data.aiStrategy is map && data.aiStrategy.size() <= 50))
         && (!('weeklyTargets' in data)
             || (data.weeklyTargets is map && data.weeklyTargets.size() <= 1000))
+        && (!('healthCheckins' in data)
+            || (data.healthCheckins is map && data.healthCheckins.size() <= 1000))
         && (!('geminiKeyEncrypted' in data)
             || data.geminiKeyEncrypted == null
             || (data.geminiKeyEncrypted is string
@@ -281,9 +284,9 @@ service cloud.firestore {
 // 5. [DENY]  Usuário anônimo (uid "A1", provedor anonymous) escreve
 //             users/A1 (o app nunca sincroniza anônimo; a regra bloqueia).
 // 6. [ALLOW] Usuário Google (uid "U1") cria users/U1 com
-//             { schemaVersion: 1, updatedAt, config, workouts,
+//             { schemaVersion: 3, updatedAt, config, workouts,
 //               athleteProfile, stravaConfig, chatHistory, coachMemory,
-//               onboardingDone, aiStrategy, weeklyTargets }
+//               onboardingDone, aiStrategy, weeklyTargets, healthCheckins }
 //             (payload real de buildCloudPayload, tipos corretos).
 // 7. [ALLOW] Usuário Google (uid "U1") atualiza users/U1 com
 //             { geminiKeyEncrypted: <delete> } via setDoc merge (limpeza
@@ -359,3 +362,9 @@ service cloud.firestore {
 // 44. [DENY]  Usuário anônimo (uid "A1") cria users/A1 mesmo com payload
 //             válido (anônimo continua sem sync).
 // ===========================================================================
+// 45. [ALLOW] Usuário Google (uid "U1") atualiza users/U1 com
+//             healthCheckins: { '2026-12-15': { energy: 4, sleep: 3,
+//             pain: 0, updatedAt: '2026-12-15T12:00:00.000Z' } }.
+// 46. [DENY]  Usuário Google (uid "U1") atualiza users/U1 com
+//             healthCheckins: "muito" (tipo errado) ou mapa gigante
+//             (> 1000 dias).
