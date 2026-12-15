@@ -35,9 +35,13 @@ test('5x2: seg–sex trabalho, sáb/dom folga (ignora scaleStart)', () => {
   assert.deepEqual(weekPattern(isWorkDay), [true, true, true, true, true, false, false]);
 });
 
-test('6x1: seg–sáb trabalho, dom folga', () => {
+test('6x1 removida: sem opção na UI e valor legado não vira seg–sáb', () => {
+  // EC 141/2026: 6x1 proibida a partir de 16/12/2026 — opção fora do
+  // onboarding/config; quem tinha salvo migra p/ custom (schema v2).
+  assert.ok(!html.includes('value="6x1"'), 'option 6x1 ainda na config');
+  assert.ok(!html.includes('data-val="6x1"'), 'chip 6x1 ainda no onboarding');
   const isWorkDay = makeIsWorkDay({ workSchedule: '6x1', scaleStart: '' });
-  assert.deepEqual(weekPattern(isWorkDay), [true, true, true, true, true, true, false]);
+  assert.deepEqual(weekPattern(isWorkDay), [true, true, false, false, false, false, false]);
 });
 
 test('custom: weekday em customWorkDays (strings, Dom=0)', () => {
