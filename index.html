@@ -1246,6 +1246,27 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
 #sec-dashboard .db-v2-feed-desc{color:var(--text2);font-size:12px;line-height:1.55}
 #sec-dashboard .db-v2-feed-tag{margin-top:auto;color:var(--accent);font-family:var(--mono);font-size:8px;letter-spacing:.14em}
 #sec-dashboard .db-v2-feed-card.is-soon .db-v2-feed-tag{color:var(--text3)}
+#sec-dashboard .db-v2-health-panel{margin-top:12px;padding:16px;border:1px solid var(--border);border-radius:var(--r-card);background:rgba(255,255,255,.02)}
+#sec-dashboard .db-v2-health-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0}
+#sec-dashboard .db-v2-health-row strong{color:var(--text);font-family:var(--display);font-size:13px}
+#sec-dashboard .db-v2-health-row small{display:block;color:var(--text3);font-size:10px;margin-top:2px}
+#sec-dashboard .db-v2-health-opts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+#sec-dashboard .db-v2-health-opt{min-width:36px;padding:8px 10px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text2);font-family:var(--mono);font-size:11px;cursor:pointer}
+#sec-dashboard .db-v2-health-opt.sel{border-color:var(--accent);background:rgba(197,243,106,.14);color:var(--accent)}
+#sec-dashboard .db-v2-health-history{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);color:var(--text2);font-family:var(--mono);font-size:10px;line-height:1.9}
+#sec-dashboard .db-v2-food-panel{margin-top:12px;padding:16px;border:1px solid var(--border);border-radius:var(--r-card);background:rgba(255,255,255,.02)}
+#sec-dashboard .db-v2-food-total{color:var(--text);font-family:var(--display);font-size:26px;font-weight:750;letter-spacing:-.04em}
+#sec-dashboard .db-v2-food-total small{color:var(--text2);font-family:var(--mono);font-size:10px;letter-spacing:.06em}
+#sec-dashboard .db-v2-food-meal{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--border);color:var(--text2);font-size:12px}
+#sec-dashboard .db-v2-food-meal strong{color:var(--text);font-family:var(--display);font-size:13px}
+#sec-dashboard .db-v2-food-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+#sec-dashboard .db-v2-food-chip{padding:8px 11px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text2);font-family:var(--mono);font-size:10px;cursor:pointer}
+#sec-dashboard .db-v2-food-chip.sel{border-color:var(--accent);background:rgba(197,243,106,.14);color:var(--accent)}
+#sec-dashboard .db-v2-food-note{color:var(--text2);font-size:11px;line-height:1.6;margin-top:10px}
+#sec-dashboard .db-v2-food-item{padding:10px 0;border-top:1px solid var(--border)}
+#sec-dashboard .db-v2-food-item input{width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,.03);color:var(--text);font-size:12px}
+#sec-dashboard .db-v2-food-nums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:6px}
+#sec-dashboard .db-v2-food-nums label{color:var(--text3);font-family:var(--mono);font-size:8px;letter-spacing:.06em}
 @media(max-width:899px){#sec-dashboard .db-v2-feed-grid{grid-template-columns:1fr}}
 #sec-dashboard .db-v2-legacy{display:none!important}
 @media(min-width:900px){
@@ -1397,17 +1418,19 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
               <span class="db-v2-feed-desc">Seu plano e suas próximas ideias de treino, com o Coach.</span>
               <span class="db-v2-feed-tag">ABRIR COACH →</span>
             </button>
-            <div class="db-v2-feed-card is-soon" aria-disabled="true">
+            <button type="button" class="db-v2-feed-card" onclick="toggleFood()" aria-expanded="false" id="db-food-card">
               <span class="db-v2-feed-name"><em>food</em></span>
               <span class="db-v2-feed-desc">Registre refeições e acompanhe sua alimentação.</span>
-              <span class="db-v2-feed-tag">EM BREVE</span>
-            </div>
-            <div class="db-v2-feed-card is-soon" aria-disabled="true">
+              <span class="db-v2-feed-tag" id="db-food-tag">REGISTRAR REFEIÇÃO →</span>
+            </button>
+            <button type="button" class="db-v2-feed-card" onclick="toggleHealthCheckin()" aria-expanded="false" id="db-health-card">
               <span class="db-v2-feed-name"><em>health</em></span>
               <span class="db-v2-feed-desc">Como você está se sentindo com o treino, dia a dia.</span>
-              <span class="db-v2-feed-tag">EM BREVE</span>
-            </div>
+              <span class="db-v2-feed-tag" id="db-health-tag">CHECK-IN DE HOJE →</span>
+            </button>
           </div>
+          <div class="db-v2-health-panel" id="db-health-panel" style="display:none"></div>
+          <div class="db-v2-food-panel" id="db-food-panel" style="display:none"></div>
         </section>
 
         <section class="db-v2-block db-v2-next" id="db-next-card" aria-labelledby="db-next-heading">
@@ -2337,7 +2360,7 @@ function migrateLegacyStravaTokens() {
 // correspondente em SCHEMA_MIGRATIONS (chave = versão de DESTINO; o
 // passo migra de chave-1 para chave). Passos devem ser idempotentes
 // (rodar 2x = rodar 1x) e nunca apagar dados que não entendem.
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 4;
 
 const SCHEMA_MIGRATIONS = {
   // 0 -> 1: formaliza os backfills que já rodavam soltos em load()
@@ -2378,6 +2401,27 @@ const SCHEMA_MIGRATIONS = {
     if(s.config && s.config.workSchedule === '6x1') {
       s.config.workSchedule = 'custom';
       s.config.customWorkDays = ['1','2','3','4','5','6']; // seg–sáb
+    }
+  },
+  // 2 -> 3: Health check-in (home feed fase 2). Novo mapa por dia
+  // healthCheckins: { 'AAAA-MM-DD': { energy, sleep, pain, updatedAt } }.
+  // Backfill só garante o mapa; valores são normalizados na leitura
+  // (normalizeHealthCheckins) para dado antigo/corrompido não quebrar.
+  3: function migrateToV3(s) {
+    if(!s.healthCheckins || typeof s.healthCheckins !== 'object'
+       || Array.isArray(s.healthCheckins)) {
+      s.healthCheckins = {};
+    }
+  },
+  // 3 -> 4: Food (home feed fase 3). Novo mapa por dia nutritionDays:
+  // { 'AAAA-MM-DD': { meals: [...], waterMl, updatedAt } }. Backfill só
+  // garante o mapa; valores normalizados na leitura
+  // (normalizeNutritionDays). A foto NUNCA é guardada — só o número
+  // confirmado na revisão editável.
+  4: function migrateToV4(s) {
+    if(!s.nutritionDays || typeof s.nutritionDays !== 'object'
+       || Array.isArray(s.nutritionDays)) {
+      s.nutritionDays = {};
     }
   }
 };
@@ -2464,7 +2508,13 @@ let state = {
   // persistida POR SEMANA — chave = weekStart() da segunda-feira daquela
   // semana. NUNCA escrita com um valor de fallback (ver getWeeklyTarget()).
   // { "2026-08-17": { targetKm, source:'manual'|'suggested', createdAt } }
-  weeklyTargets: {}
+  weeklyTargets: {},
+  // Health check-in (home feed fase 2): como o atleta se sente por dia.
+  // { 'AAAA-MM-DD': { energy:1-5, sleep:1-5, pain:0-3, updatedAt } }
+  healthCheckins: {},
+  // Food (home feed fase 3): refeições confirmadas + hidratação por dia.
+  // { 'AAAA-MM-DD': { meals:[{id,type,items,total,confidence,assumptions,createdAt}], waterMl, updatedAt } }
+  nutritionDays: {}
 };
 let selectedRpe = 0, selectedFatigue = 0, editingId = null;
 let plannerOffset = 0;
@@ -3036,6 +3086,567 @@ function renderTodayPreview() {
   }
 }
 
+
+// ==================== HOME FEED — HEALTH CHECK-IN (fase 2) ====================
+// Check-in rápido do dia: energia e sono 1–5, dor/desconforto 0–3
+// (0 nenhuma, 1 leve, 2 moderada, 3 forte). Salvo por dia em
+// state.healthCheckins, sincronizado como o resto do documento do usuário.
+// Lógica pura separada da UI para teste (tests/health-checkin.test.js).
+function normalizeHealthCheckins(raw) {
+  const out = {};
+  if(!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const clampInt = (v, min, max) =>
+    (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max) ? v : null;
+  for(const [dateStr, entry] of Object.entries(raw)) {
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+    if(!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const clean = {};
+    const energy = clampInt(entry.energy, 1, 5);
+    const sleep = clampInt(entry.sleep, 1, 5);
+    const pain = clampInt(entry.pain, 0, 3);
+    if(energy !== null) clean.energy = energy;
+    if(sleep !== null) clean.sleep = sleep;
+    if(pain !== null) clean.pain = pain;
+    if(!Object.keys(clean).length) continue;
+    if(typeof entry.updatedAt === 'string' && entry.updatedAt.length <= 64) {
+      clean.updatedAt = entry.updatedAt;
+    }
+    out[dateStr] = clean;
+  }
+  // Teto de retenção: últimos 365 dias registrados (mapa pequeno no sync).
+  const dates = Object.keys(out).sort();
+  for(const d of dates.slice(0, Math.max(0, dates.length - 365))) delete out[d];
+  return out;
+}
+
+function upsertHealthCheckin(checkins, dateStr, patch, nowIso) {
+  const next = normalizeHealthCheckins(checkins);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr))) return next;
+  // Patch inválido é ignorado campo a campo: nunca apaga valor já salvo.
+  const cleanPatch = normalizeHealthCheckins({ [dateStr]: patch || {} })[dateStr] || {};
+  const merged = { ...(next[dateStr] || {}), ...cleanPatch };
+  const validated = normalizeHealthCheckins({ [dateStr]: merged })[dateStr];
+  if(!validated) return next;
+  validated.updatedAt = typeof nowIso === 'string' && nowIso ? nowIso : new Date().toISOString();
+  next[dateStr] = validated;
+  return normalizeHealthCheckins(next);
+}
+
+function healthHistoryList(checkins, todayStr, days) {
+  const clean = normalizeHealthCheckins(checkins);
+  const total = Number.isInteger(days) && days > 0 ? days : 7;
+  const base = new Date(String(todayStr) + 'T12:00:00Z');
+  if(isNaN(base)) return [];
+  const out = [];
+  for(let i = total - 1; i >= 0; i--) {
+    const d = new Date(base); d.setUTCDate(base.getUTCDate() - i);
+    const dateStr = d.toISOString().split('T')[0];
+    out.push({ date: dateStr, entry: clean[dateStr] || null });
+  }
+  return out;
+}
+
+// Resumo compacto para o prompt do Coach (últimos 7 dias com registro).
+// Vazio sem registro: não gasta orçamento do prompt à toa. O teto rígido
+// de 7.800 chars continua valendo — este bloco tem ~200 chars no máximo.
+function buildHealthCoachBlock(checkins, todayStr) {
+  const rows = healthHistoryList(checkins, todayStr, 7).filter(r => r.entry);
+  if(!rows.length) return '';
+  const fmt = r => {
+    const [, m, d] = r.date.split('-');
+    const e = r.entry;
+    return `${d}/${m} energia ${e.energy ?? '-'}/5, sono ${e.sleep ?? '-'}/5, dor ${e.pain ?? '-'}/3`;
+  };
+  return `\nCHECK-IN HEALTH (como o atleta se sentiu, últimos 7 dias):\n`
+    + rows.map(r => `- ${fmt(r)}${r.date === todayStr ? ' [HOJE]' : ''}`).join('\n')
+    + `\nConsidere energia/sono baixos e dor >= 2 ao dosar a carga: dor moderada/forte pede conservadorismo e avaliação profissional se persistir.\n`;
+}
+
+let _healthPanelOpen = false;
+function toggleHealthCheckin() {
+  _healthPanelOpen = !_healthPanelOpen;
+  renderHealthCheckin();
+}
+function setHealthCheckin(field, value) {
+  state.healthCheckins = upsertHealthCheckin(
+    state.healthCheckins, today(), { [field]: value }, new Date().toISOString());
+  save();
+  renderHealthCheckin();
+}
+function renderHealthCheckin() {
+  const tagEl = document.getElementById('db-health-tag');
+  const panel = document.getElementById('db-health-panel');
+  const card = document.getElementById('db-health-card');
+  const todayStr = today();
+  const entry = normalizeHealthCheckins(state.healthCheckins)[todayStr] || null;
+  const done = !!(entry && entry.energy && entry.sleep && entry.pain !== undefined);
+  if(tagEl) tagEl.textContent = done ? 'FEITO HOJE ✓ · EDITAR' : 'CHECK-IN DE HOJE →';
+  if(card) card.setAttribute('aria-expanded', _healthPanelOpen ? 'true' : 'false');
+  if(!panel) return;
+  panel.style.display = _healthPanelOpen ? '' : 'none';
+  if(!_healthPanelOpen) return;
+  const rows = [
+    { field: 'energy', label: 'Energia', hint: '1 baixa · 5 alta', options: [1,2,3,4,5] },
+    { field: 'sleep', label: 'Sono', hint: '1 ruim · 5 ótimo', options: [1,2,3,4,5] },
+    { field: 'pain', label: 'Dor / desconforto', hint: '0 nenhuma · 3 forte', options: [0,1,2,3] },
+  ];
+  panel.innerHTML = '';
+  for(const row of rows) {
+    const wrap = document.createElement('div');
+    wrap.className = 'db-v2-health-row';
+    const label = document.createElement('div');
+    const strong = document.createElement('strong'); strong.textContent = row.label;
+    const small = document.createElement('small'); small.textContent = row.hint;
+    label.append(strong, small);
+    const opts = document.createElement('div');
+    opts.className = 'db-v2-health-opts';
+    for(const value of row.options) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'db-v2-health-opt' + (entry && entry[row.field] === value ? ' sel' : '');
+      btn.textContent = String(value);
+      btn.setAttribute('aria-label', `${row.label}: ${value}`);
+      btn.onclick = () => setHealthCheckin(row.field, value);
+      opts.appendChild(btn);
+    }
+    wrap.append(label, opts);
+    panel.appendChild(wrap);
+  }
+  const history = healthHistoryList(state.healthCheckins, todayStr, 7);
+  const histEl = document.createElement('div');
+  histEl.className = 'db-v2-health-history';
+  histEl.textContent = history.map(r => {
+    const [, m, d] = r.date.split('-');
+    if(!r.entry) return `${d}/${m} —`;
+    const e = r.entry;
+    return `${d}/${m} E${e.energy ?? '-'} S${e.sleep ?? '-'} D${e.pain ?? '-'}`;
+  }).join('  ·  ');
+  panel.appendChild(histEl);
+}
+
+
+// ==================== HOME FEED — FOOD (fase 3) ====================
+// Refeições por foto: câmera/upload com compressão no cliente →
+// POST /api/food/analyze (Gemini Vision, JSON validado no servidor) →
+// revisão editável → só o número confirmado é salvo em
+// state.nutritionDays (a foto é descartada, nunca persistida).
+// Lógica pura separada da UI para teste (tests/food-ui.test.js).
+function foodMealTypeForHour(hour) {
+  const h = Number(hour);
+  if(!Number.isFinite(h)) return 'outra';
+  if(h >= 5 && h < 10) return 'cafe-da-manha';
+  if(h >= 10 && h < 11.5) return 'lanche-da-manha';
+  if(h >= 11.5 && h < 14.5) return 'almoco';
+  if(h >= 14.5 && h < 18) return 'lanche-da-tarde';
+  if(h >= 18 && h < 23) return 'jantar';
+  return 'outra';
+}
+
+function normalizeFoodItems(rawItems) {
+  const num = (v, max) => {
+    const n = typeof v === 'number' ? v : Number(v);
+    return (Number.isFinite(n) && n >= 0 && n <= max) ? Math.round(n * 10) / 10 : null;
+  };
+  const out = [];
+  if(!Array.isArray(rawItems)) return out;
+  for(const raw of rawItems.slice(0, 20)) {
+    if(!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 80) : '';
+    const grams = num(raw.grams, 2000);
+    const kcal = num(raw.kcal, 3000);
+    const protein = num(raw.protein, 300);
+    const carbs = num(raw.carbs, 300);
+    const fat = num(raw.fat, 300);
+    if(!name || grams === null || kcal === null || protein === null
+       || carbs === null || fat === null) continue;
+    out.push({ name, grams, kcal, protein, carbs, fat });
+  }
+  return out;
+}
+
+function foodItemsTotal(items) {
+  const total = { grams: 0, kcal: 0, protein: 0, carbs: 0, fat: 0 };
+  for(const item of normalizeFoodItems(items)) {
+    total.grams += item.grams; total.kcal += item.kcal;
+    total.protein += item.protein; total.carbs += item.carbs; total.fat += item.fat;
+  }
+  for(const k of Object.keys(total)) total[k] = Math.round(total[k] * 10) / 10;
+  return total;
+}
+
+function normalizeNutritionDays(raw) {
+  const out = {};
+  if(!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  const types = ['cafe-da-manha','lanche-da-manha','almoco','lanche-da-tarde','jantar','outra'];
+  for(const [dateStr, day] of Object.entries(raw)) {
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+    if(!day || typeof day !== 'object' || Array.isArray(day)) continue;
+    const meals = [];
+    if(Array.isArray(day.meals)) {
+      for(const rawMeal of day.meals.slice(0, 12)) {
+        if(!rawMeal || typeof rawMeal !== 'object' || Array.isArray(rawMeal)) continue;
+        const items = normalizeFoodItems(rawMeal.items);
+        if(!items.length) continue;
+        const meal = {
+          id: (typeof rawMeal.id === 'string' && rawMeal.id.length <= 64)
+            ? rawMeal.id : `meal-${dateStr}-${meals.length}`,
+          type: types.includes(rawMeal.type) ? rawMeal.type : 'outra',
+          items,
+          total: foodItemsTotal(items),
+        };
+        if(typeof rawMeal.confidence === 'number'
+           && rawMeal.confidence >= 0 && rawMeal.confidence <= 1) {
+          meal.confidence = Math.round(rawMeal.confidence * 100) / 100;
+        }
+        if(Array.isArray(rawMeal.assumptions)) {
+          meal.assumptions = rawMeal.assumptions
+            .filter(a => typeof a === 'string' && a.trim())
+            .slice(0, 6).map(a => a.trim().slice(0, 160));
+        }
+        if(typeof rawMeal.createdAt === 'string' && rawMeal.createdAt.length <= 64) {
+          meal.createdAt = rawMeal.createdAt;
+        }
+        meals.push(meal);
+      }
+    }
+    const water = (typeof day.waterMl === 'number' && Number.isFinite(day.waterMl))
+      ? Math.min(10000, Math.max(0, Math.round(day.waterMl))) : 0;
+    if(!meals.length && !water) continue;
+    const clean = { meals, waterMl: water };
+    if(typeof day.updatedAt === 'string' && day.updatedAt.length <= 64) {
+      clean.updatedAt = day.updatedAt;
+    }
+    out[dateStr] = clean;
+  }
+  const dates = Object.keys(out).sort();
+  for(const d of dates.slice(0, Math.max(0, dates.length - 365))) delete out[d];
+  return out;
+}
+
+function foodDayTotals(day) {
+  const clean = normalizeNutritionDays({ '2000-01-01': day || {} })['2000-01-01'];
+  const total = { grams: 0, kcal: 0, protein: 0, carbs: 0, fat: 0, waterMl: 0, meals: 0 };
+  if(!clean) return total;
+  for(const meal of clean.meals) {
+    total.grams += meal.total.grams; total.kcal += meal.total.kcal;
+    total.protein += meal.total.protein; total.carbs += meal.total.carbs;
+    total.fat += meal.total.fat; total.meals += 1;
+  }
+  for(const k of ['grams','kcal','protein','carbs','fat']) {
+    total[k] = Math.round(total[k] * 10) / 10;
+  }
+  total.waterMl = clean.waterMl;
+  return total;
+}
+
+function addFoodMeal(days, dateStr, meal, nowIso) {
+  const next = normalizeNutritionDays(days);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr))) return next;
+  const candidate = normalizeNutritionDays({
+    [dateStr]: { meals: [meal || {}], waterMl: 0 },
+  })[dateStr];
+  if(!candidate || !candidate.meals.length) return next;
+  const now = typeof nowIso === 'string' && nowIso ? nowIso : new Date().toISOString();
+  const day = next[dateStr] || { meals: [], waterMl: 0 };
+  const saved = candidate.meals[0];
+  saved.createdAt = saved.createdAt || now;
+  day.meals = [...day.meals, saved].slice(-12);
+  day.updatedAt = now;
+  next[dateStr] = day;
+  return normalizeNutritionDays(next);
+}
+
+function addFoodWater(days, dateStr, deltaMl, nowIso) {
+  const next = normalizeNutritionDays(days);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr))) return next;
+  const delta = Number(deltaMl);
+  if(!Number.isFinite(delta) || delta === 0) return next;
+  const day = next[dateStr] || { meals: [], waterMl: 0 };
+  day.waterMl = Math.min(10000, Math.max(0, Math.round(day.waterMl + delta)));
+  day.updatedAt = typeof nowIso === 'string' && nowIso ? nowIso : new Date().toISOString();
+  next[dateStr] = day;
+  return normalizeNutritionDays(next);
+}
+
+const FOOD_MEAL_LABELS = {
+  'cafe-da-manha': 'Café da manhã', 'lanche-da-manha': 'Lanche da manhã',
+  'almoco': 'Almoço', 'lanche-da-tarde': 'Lanche da tarde',
+  'jantar': 'Jantar', 'outra': 'Outra refeição',
+};
+let _foodPanelOpen = false;
+let _foodMealType = null;
+let _foodDraft = null; // { type, items, confidence, assumptions } — revisão, ainda não salvo
+let _foodBusy = false;
+let _foodError = '';
+
+function toggleFood() {
+  _foodPanelOpen = !_foodPanelOpen;
+  if(_foodPanelOpen && !_foodMealType) {
+    const now = new Date();
+    _foodMealType = foodMealTypeForHour(now.getHours() + now.getMinutes() / 60);
+  }
+  renderFood();
+}
+
+// Compressão no cliente: maior lado ≤1024px, JPEG ~0,8 mirando <1,5 MB.
+// HEIC/HEIF: o navegador decodifica via <img>/canvas quando suporta
+// (Safari sim); sem suporte, erro claro pedindo outra foto/formato.
+async function compressFoodImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Não consegui ler essa foto. Tente outra imagem (JPG ou PNG).'));
+      el.src = url;
+    });
+    let scale = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
+    for(let attempt = 0; attempt < 4; attempt++) {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      const quality = attempt === 0 ? 0.8 : 0.65;
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      const data = dataUrl.split(',')[1] || '';
+      if(data.length * 0.75 < 1500000 || attempt === 3) {
+        return { mimeType: 'image/jpeg', data };
+      }
+      scale *= 0.75;
+    }
+    throw new Error('Foto grande demais mesmo comprimida. Tente outra.');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Mesmo padrão de auth/App Check do Coach (callGeminiViaProxy).
+async function callFoodAnalyze(image, mealType) {
+  const fbAuthGlobal = (typeof window !== 'undefined' && window._fbAuth) || null;
+  let currentUser = fbAuthGlobal ? fbAuthGlobal.currentUser : null;
+  if(!currentUser) currentUser = await ensureCoachAuth();
+  const appCheckHeaders = {};
+  try {
+    const acToken = window._pmGetAppCheckToken ? await window._pmGetAppCheckToken() : '';
+    if(acToken) appCheckHeaders['X-Firebase-AppCheck'] = acToken;
+  } catch(e) { console.warn('[food] App Check indisponível:', e.message); }
+  const post = (token) => fetch('/api/food/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}`, ...appCheckHeaders },
+    body: JSON.stringify({ image, mealType }),
+  });
+  let res = await post(await currentUser.getIdToken());
+  if(res.status === 401) {
+    try { res = await post(await currentUser.getIdToken(true)); } catch(e) { /* mantém o 401 */ }
+  }
+  const body = await res.json().catch(() => ({}));
+  if(res.ok && body.analysis) return body.analysis;
+  const code = body.code || '';
+  console.warn('[food] Erro da análise:', res.status, code || '(sem código)');
+  if(code === 'FOOD_NOT_DETECTED') throw new Error('Não identifiquei comida nessa foto. Tente outra, com o prato bem visível.');
+  if(code === 'INVALID_IMAGE') throw new Error('Essa imagem não foi aceita. Tente outra foto (JPG ou PNG).');
+  if(res.status === 429) throw new Error(body.message || 'Limite diário de análises atingido. Tente amanhã.');
+  if(res.status === 401) throw new Error('Sessão não identificada. Faça login e tente novamente.');
+  throw new Error('A análise falhou agora. Tente novamente em instantes.');
+}
+
+async function onFoodPhotoSelected(file) {
+  if(!file || _foodBusy) return;
+  _foodBusy = true; _foodError = ''; _foodDraft = null; renderFood();
+  try {
+    const image = await compressFoodImage(file);
+    const analysis = await callFoodAnalyze(image, _foodMealType || 'outra');
+    const items = normalizeFoodItems(analysis.items);
+    if(!items.length) throw new Error('A análise não retornou itens. Tente outra foto.');
+    _foodDraft = {
+      type: _foodMealType || 'outra',
+      items,
+      confidence: analysis.confidence,
+      assumptions: Array.isArray(analysis.assumptions) ? analysis.assumptions : [],
+    };
+  } catch(e) {
+    _foodError = e.message || 'A análise falhou agora. Tente novamente.';
+  } finally {
+    _foodBusy = false; renderFood();
+  }
+}
+
+function confirmFoodDraft() {
+  if(!_foodDraft) return;
+  const before = normalizeNutritionDays(state.nutritionDays)[today()];
+  const beforeCount = before ? before.meals.length : 0;
+  state.nutritionDays = addFoodMeal(state.nutritionDays, today(), {
+    id: `meal-${Date.now()}`,
+    type: _foodDraft.type,
+    items: _foodDraft.items,
+    confidence: _foodDraft.confidence,
+    assumptions: _foodDraft.assumptions,
+  }, new Date().toISOString());
+  const after = normalizeNutritionDays(state.nutritionDays)[today()];
+  if(!after || after.meals.length === beforeCount) {
+    _foodError = 'Não consegui salvar essa refeição. Confira os itens e tente de novo.';
+    renderFood(); return;
+  }
+  _foodDraft = null; _foodError = '';
+  save(); renderFood();
+  showToast('Refeição registrada! 🍽️');
+}
+
+function discardFoodDraft() {
+  _foodDraft = null; _foodError = '';
+  renderFood();
+}
+
+function renderFood() {
+  const tagEl = document.getElementById('db-food-tag');
+  const panel = document.getElementById('db-food-panel');
+  const card = document.getElementById('db-food-card');
+  const todayStr = today();
+  const day = normalizeNutritionDays(state.nutritionDays)[todayStr] || null;
+  const totals = foodDayTotals(day);
+  if(tagEl) {
+    tagEl.textContent = totals.meals
+      ? `${Math.round(totals.kcal)} KCAL HOJE · REGISTRAR →`
+      : 'REGISTRAR REFEIÇÃO →';
+  }
+  if(card) card.setAttribute('aria-expanded', _foodPanelOpen ? 'true' : 'false');
+  if(!panel) return;
+  panel.style.display = _foodPanelOpen ? '' : 'none';
+  if(!_foodPanelOpen) return;
+  panel.innerHTML = '';
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if(className) node.className = className;
+    if(text !== undefined) node.textContent = text;
+    return node;
+  };
+
+  const totalEl = el('div', 'db-v2-food-total');
+  totalEl.append(document.createTextNode(`${Math.round(totals.kcal)} kcal `));
+  totalEl.appendChild(el('small', '',
+    `P ${Math.round(totals.protein)}g · C ${Math.round(totals.carbs)}g · G ${Math.round(totals.fat)}g · 💧 ${totals.waterMl} ml`));
+  panel.appendChild(totalEl);
+
+  if(day && day.meals.length) {
+    for(const meal of day.meals) {
+      const row = el('div', 'db-v2-food-meal');
+      row.appendChild(el('strong', '', FOOD_MEAL_LABELS[meal.type] || 'Refeição'));
+      row.appendChild(el('span', '',
+        `${meal.items.map(i => i.name).join(', ')} · ${Math.round(meal.total.kcal)} kcal`));
+      panel.appendChild(row);
+    }
+  } else {
+    panel.appendChild(el('div', 'db-v2-food-note', 'Nenhuma refeição registrada hoje ainda.'));
+  }
+
+  const waterRow = el('div', 'db-v2-food-row');
+  const waterBtn = el('button', 'db-v2-food-chip', '💧 +250 ml de água');
+  waterBtn.type = 'button';
+  waterBtn.onclick = () => {
+    state.nutritionDays = addFoodWater(state.nutritionDays, today(), 250, new Date().toISOString());
+    save(); renderFood();
+  };
+  waterRow.appendChild(waterBtn);
+  panel.appendChild(waterRow);
+
+  if(_foodError) panel.appendChild(el('div', 'db-v2-food-note', `⚠️ ${_foodError}`));
+
+  if(_foodDraft) {
+    panel.appendChild(renderFoodReview(el));
+    return;
+  }
+
+  panel.appendChild(el('div', 'db-v2-food-note', 'Qual refeição é? (pré-selecionada pelo horário)'));
+  const typeRow = el('div', 'db-v2-food-row');
+  for(const type of Object.keys(FOOD_MEAL_LABELS)) {
+    const chip = el('button', 'db-v2-food-chip' + (_foodMealType === type ? ' sel' : ''),
+      FOOD_MEAL_LABELS[type]);
+    chip.type = 'button';
+    chip.onclick = () => { _foodMealType = type; renderFood(); };
+    typeRow.appendChild(chip);
+  }
+  panel.appendChild(typeRow);
+
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = 'image/*';
+  fileInput.setAttribute('capture', 'environment');
+  fileInput.style.display = 'none';
+  fileInput.onchange = () => { onFoodPhotoSelected(fileInput.files && fileInput.files[0]); };
+  const photoBtn = el('button', 'btn btn-primary db-v2-cta',
+    _foodBusy ? 'ANALISANDO COM IA…' : '📷 FOTOGRAFAR O PRATO');
+  photoBtn.type = 'button';
+  photoBtn.disabled = _foodBusy;
+  photoBtn.onclick = () => fileInput.click();
+  const btnRow = el('div', 'db-v2-food-row');
+  btnRow.append(photoBtn, fileInput);
+  panel.appendChild(btnRow);
+  panel.appendChild(el('div', 'db-v2-food-note',
+    'Você revisa os alimentos e as estimativas antes de salvar. A foto não é guardada — só o número confirmado.'));
+}
+
+function renderFoodReview(el) {
+  const wrap = document.createElement('div');
+  const draft = _foodDraft;
+  const total = foodItemsTotal(draft.items);
+  const head = el('div', 'db-v2-food-total');
+  head.append(document.createTextNode(`${Math.round(total.kcal)} kcal `));
+  const conf = typeof draft.confidence === 'number'
+    ? ` · confiança ${Math.round(draft.confidence * 100)}%` : '';
+  head.appendChild(el('small', '',
+    `${FOOD_MEAL_LABELS[draft.type] || 'Refeição'} · P ${Math.round(total.protein)}g · C ${Math.round(total.carbs)}g · G ${Math.round(total.fat)}g${conf}`));
+  wrap.appendChild(head);
+  if(draft.assumptions && draft.assumptions.length) {
+    wrap.appendChild(el('div', 'db-v2-food-note',
+      `Premissas da IA: ${draft.assumptions.join(' · ')}`));
+  }
+  const fields = [
+    ['grams', 'GRAMAS'], ['kcal', 'KCAL'], ['protein', 'PROTEÍNA g'],
+    ['carbs', 'CARBO g'], ['fat', 'GORDURA g'],
+  ];
+  draft.items.forEach((item, idx) => {
+    const box = el('div', 'db-v2-food-item');
+    const nameInput = document.createElement('input');
+    nameInput.value = item.name;
+    nameInput.setAttribute('aria-label', 'Nome do alimento');
+    nameInput.onchange = () => { item.name = nameInput.value; };
+    box.appendChild(nameInput);
+    const nums = el('div', 'db-v2-food-nums');
+    for(const [field, label] of fields) {
+      const lab = el('label', '', label);
+      const input = document.createElement('input');
+      input.type = 'number'; input.min = '0'; input.step = 'any';
+      input.value = String(item[field]);
+      input.setAttribute('aria-label', `${item.name} — ${label}`);
+      input.onchange = () => {
+        const v = Number(input.value);
+        if(Number.isFinite(v) && v >= 0) { item[field] = v; renderFood(); }
+      };
+      lab.appendChild(input);
+      nums.appendChild(lab);
+    }
+    box.appendChild(nums);
+    const removeBtn = el('button', 'db-v2-food-chip', 'Excluir item');
+    removeBtn.type = 'button';
+    removeBtn.onclick = () => { draft.items.splice(idx, 1); renderFood(); };
+    const row = el('div', 'db-v2-food-row');
+    row.appendChild(removeBtn);
+    box.appendChild(row);
+    wrap.appendChild(box);
+  });
+  const actions = el('div', 'db-v2-food-row');
+  const confirmBtn = el('button', 'btn btn-primary db-v2-cta', 'CONFIRMAR E SALVAR');
+  confirmBtn.type = 'button';
+  confirmBtn.disabled = !draft.items.length;
+  confirmBtn.onclick = confirmFoodDraft;
+  const discardBtn = el('button', 'db-v2-food-chip', 'Descartar');
+  discardBtn.type = 'button';
+  discardBtn.onclick = discardFoodDraft;
+  actions.append(confirmBtn, discardBtn);
+  wrap.appendChild(actions);
+  return wrap;
+}
+
 // ==================== RENDER DASHBOARD ====================
 function renderWeeklyReport() {
   const c = buildCoachContext();
@@ -3140,6 +3751,8 @@ function renderDashboardBase() {
   // Weekly Report card (existia antes do v0.8.5 — restaurado)
   renderWeeklyReport();
   renderTodayPreview();
+  renderHealthCheckin();
+  renderFood();
 
   // Countdown — v0.9.1: card só aparece se houver prova E objetivo não for "saúde e condicionamento"
   const rc = state.config.raceDate;
@@ -4412,7 +5025,7 @@ ${raceLine}
 - Longão máximo preferido: ${p.longRunPref ? p.longRunPref+'km' : 'automático (sem limite definido)'}
 - Lesões/Histórico: ${capField(p.injuryHistory, 300) || 'não informado'}
 - Observações do atleta: ${capField(p.notes, 400) || 'nenhuma observação'}
-__STRATEGY_BLOCK__
+__HEALTH_BLOCK____STRATEGY_BLOCK__
 __COACH_MEMORY_BLOCK__CALENDÁRIO REAL DA SEMANA EM PLANEJAMENTO — fonte: isWorkDay(), já calculado pelo sistema.
 NUNCA infira ou recalcule trabalho/folga a partir do tipo de escala (ex: "2x2") — use exatamente os
 dias abaixo, tal como estão, mesmo que pareçam não seguir um padrão simples de alternância:
@@ -4513,6 +5126,7 @@ Se o atleta perguntar algo sobre o app que não está descrito aqui, seja honest
     : '';
   const assemble = ({ app = true, recent = 10, evo = true, strategy = true } = {}) => {
     const withoutMemory = basePrompt
+      .replace('__HEALTH_BLOCK__', buildHealthCoachBlock(state.healthCheckins, todayStr))
       .replace('__STRATEGY_BLOCK__', strategy ? strategyBlock : '')
       .replace('__EVOLUTION_BLOCK__', evo ? evolutionBlock : '')
       .replace('__RECENT_WORKOUTS_BLOCK__', recentBlock(recent))
@@ -6997,6 +7611,8 @@ function clearData() {
   // Coach Memory deriva da conversa: apagar os dados apaga a memória
   // também, senão o resumo/fatos ressuscitariam no prompt e no sync.
   state.coachMemory = { summary: '', facts: [], updatedAt: '', version: 1 };
+  state.healthCheckins = {}; // check-in é dado pessoal do atleta: apaga junto
+  state.nutritionDays = {}; // refeições/hidratação idem: apaga junto
   save(); showToast('Treinos apagados'); renderDashboard(); renderLog();
 }
 
@@ -8140,7 +8756,9 @@ function buildCloudPayload() {
     coachMemory: getCoachMemory(), // Coach Memory: resumo + fatos (normalizado)
     onboardingDone: state.onboardingDone || false, // v0.9.0
     aiStrategy: state.aiStrategy || null, // v0.9.2
-    weeklyTargets: state.weeklyTargets || {} // v1.0 (Commit E)
+    weeklyTargets: state.weeklyTargets || {}, // v1.0 (Commit E)
+    healthCheckins: normalizeHealthCheckins(state.healthCheckins), // home feed fase 2
+    nutritionDays: normalizeNutritionDays(state.nutritionDays) // home feed fase 3 (Food)
   };
 }
 
@@ -8243,6 +8861,8 @@ async function downloadFromCloud() {
       if(typeof data.onboardingDone === 'boolean') state.onboardingDone = data.onboardingDone; // v0.9.0
       if(data.aiStrategy)     state.aiStrategy     = data.aiStrategy; // v0.9.2
       if(data.weeklyTargets)  state.weeklyTargets  = data.weeklyTargets; // v1.0 (Commit E)
+      if(data.healthCheckins) state.healthCheckins = normalizeHealthCheckins(data.healthCheckins);
+      if(data.nutritionDays) state.nutritionDays = normalizeNutritionDays(data.nutritionDays);
       if(data.updatedAt)      state.updatedAt      = data.updatedAt;  // v0.9.2.2: sincroniza o marcador local com a nuvem aplicada
       // Carimbo: nunca rebaixa (doc de versão futura mantém o marcador
       // local na versão dele, mesmo este app só entendendo até SCHEMA_VERSION).
