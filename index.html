@@ -4708,7 +4708,7 @@ function togglePlanSection() {
 }
 
 function clearCoachHistory() {
-  if(!confirm('Limpar histórico do Coach?\n\nMensagens serão apagadas. Planner e treinos não são afetados.')) return;
+  if(!confirm('Apagar as mensagens desta conversa?\n\nSó as mensagens serão apagadas — o Coach continua lembrando do seu contexto. Planner e treinos não são afetados.')) return;
   state.chatHistory = [];
   save();
   // Re-init with welcome message — chips stay in DOM, no change needed

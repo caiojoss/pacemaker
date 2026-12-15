@@ -264,3 +264,21 @@ test('guardas de regressão: memória ligada ao prompt, sync e captura', () => {
   // clearData() também apaga a memória derivada da conversa.
   assert.ok(/function clearData\(\) \{[\s\S]*?state\.coachMemory =/.test(html));
 });
+
+test('clearCoachHistory: confirm diz que só apaga mensagens e a memória continua', () => {
+  const src = extract(/function clearCoachHistory\(\) \{[\s\S]*?\n\}/, 'clearCoachHistory()');
+  const mem = { summary: 'Resumo.', facts: [{ text: 'Fato.', at: '2026-12-14' }], updatedAt: '2026-12-14', version: 1 };
+  let confirmText = '';
+  const sandbox = {
+    state: { chatHistory: [{ role: 'user', text: 'oi' }], coachMemory: mem },
+    confirm: (t) => { confirmText = t; return true; },
+    save: () => {}, renderCoachContext: () => {}, showToast: () => {},
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(src, sandbox);
+  sandbox.clearCoachHistory();
+  assert.match(confirmText, /Só as mensagens serão apagadas/);
+  assert.match(confirmText, /continua lembrando do seu contexto/);
+  assert.equal(sandbox.state.chatHistory.length, 0);
+  assert.equal(sandbox.state.coachMemory, mem);
+});
