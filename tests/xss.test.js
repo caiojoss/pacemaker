@@ -11,10 +11,10 @@
 //  - escJsStr(): o valor sobrevive intacto ao ciclo atributo HTML ->
 //    parser -> literal JS (decodifica entidades e JSON.parse devolve o
 //    original), sem aspas cruas que permitiriam fechar a string.
-//  - renderChatMsgs(): mensagens do usuário e do Coach com payload
-//    renderizam como texto inerte; quebras de linha viram <br/> e o
-//    **negrito** literal continua igual (não há parser de Markdown no
-//    app — o comportamento visual é preservado).
+//  - renderChatMsgs()/renderChatText(): mensagens do usuário e do Coach
+//    com payload renderizam como texto inerte; quebras de linha viram
+//    <br/> e o mini-markdown (escape primeiro) renderiza **negrito**,
+//    *itálico*, `código`, títulos e listas sem gerar links.
 //  - extractCoachPlan(): um <plano> válido continua sendo extraído e o
 //    texto visível continua sem o bloco — o escape não quebra o fluxo
 //    "Revisar e salvar plano".
@@ -52,6 +52,7 @@ const typeChipClassSrc = extract(/function typeChipClass\(t\) \{[\s\S]*?\n\}/, '
 const isCompletedSrc = extract(/function isCompleted\(w\) \{[^\n]*\}/, 'isCompleted()');
 const formatDateSrc = extract(/function formatDate\(d\) \{[\s\S]*?\n\}/, 'formatDate()');
 const workoutItemHTMLSrc = extractBetween('function workoutItemHTML(w) {', '\nfunction editWorkout(id) {', 'workoutItemHTML()');
+const renderChatTextSrc = extractBetween('function renderChatText(text) {', '\nfunction renderChatMsgs() {', 'renderChatText()');
 const renderChatMsgsSrc = extractBetween('function renderChatMsgs() {', '\nfunction addTypingIndicator() {', 'renderChatMsgs()');
 // Dependências de validateCoachPlan()/extractCoachPlan() (idem coach-plan.test.js).
 const todaySrc = extract(/function today\(now\) \{[^\n]*\}/, 'today()');
@@ -84,6 +85,7 @@ function renderChat(history) {
   };
   vm.createContext(sandbox);
   vm.runInContext(escapeHtmlSrc, sandbox);
+  vm.runInContext(renderChatTextSrc, sandbox);
   vm.runInContext(renderChatMsgsSrc, sandbox);
   sandbox.renderChatMsgs();
   return el.innerHTML;
@@ -168,10 +170,32 @@ test('renderChatMsgs: resposta do Coach com <script> vira texto inerte', () => {
   assert.ok(out.includes('Semana pronta!<br/>'), out);
 });
 
-test('renderChatMsgs: **negrito** literal e quebras de linha preservados', () => {
+test('renderChatMsgs: **negrito** vira <strong> e quebras de linha preservadas', () => {
   const out = renderChat([{ role: 'coach', text: 'Faça **6km** em Z2\nDepois alongue.' }]);
-  assert.ok(out.includes('**6km**'), out);
+  assert.ok(out.includes('<strong>6km</strong>'), out);
+  assert.ok(!out.includes('**6km**'), out);
   assert.ok(out.includes('Z2<br/>Depois alongue.'), out);
+});
+
+test('renderChatMsgs: itálico, código, título e lista do mini-markdown', () => {
+  const out = renderChat([{ role: 'coach', text: '### Semana\n- **Seg**: Z2 *leve*\n• Use `pace 6:30`' }]);
+  assert.ok(out.includes('<strong>Semana</strong>'), out);
+  assert.ok(out.includes('• <strong>Seg</strong>: Z2 <em>leve</em>'), out);
+  assert.ok(out.includes('• Use <code>pace 6:30</code>'), out);
+});
+
+test('renderChatMsgs: markdown não reativa payload (escape primeiro)', () => {
+  const out = renderChat([{ role: 'coach', text: '**<script>alert(1)</script>** e <img src=x onerror=alert(1)>' }]);
+  assert.ok(out.includes('<strong>&lt;script&gt;alert(1)&lt;/script&gt;</strong>'), out);
+  assert.ok(!out.includes('<script>'), out);
+  assert.ok(!out.includes('<img src=x'), out);
+  assert.ok(out.includes('&lt;img src=x onerror=alert(1)&gt;'), out);
+});
+
+test('renderChatMsgs: texto não vira link clicável e asterisco solto fica literal', () => {
+  const out = renderChat([{ role: 'coach', text: 'Veja https://exemplo.com e 3 * 4 = 12' }]);
+  assert.ok(!out.includes('<a '), out);
+  assert.ok(out.includes('3 * 4 = 12'), out);
 });
 
 test('extractCoachPlan: <plano> válido continua extraído e o texto visível não vaza o bloco', () => {
@@ -238,7 +262,8 @@ test('workoutItemHTML: treino benigno continua renderizando igual', () => {
 
 test('guardas de regressão: os pontos corrigidos continuam escapando', () => {
   const mustCall = [
-    'escapeHtml(m.text)',
+    'renderChatText(m.text)',
+    'escapeHtml(text)',
     'escapeHtml(w.notes.substring(0,120))',
     'escapeHtml(typeLabel(w.type, w))',
     'escapeHtml(content.text)',
