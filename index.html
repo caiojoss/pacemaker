@@ -1271,6 +1271,10 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
 .db-v2-feed-modal .modal-title{font-family:var(--display);letter-spacing:-.03em}
 .db-v2-feed-modal .modal-title em{color:var(--accent);font-style:normal}
 .db-v2-food-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.db-v2-food-meal-btn{width:100%;background:transparent;border-left:0;border-right:0;border-bottom:0;text-align:left;cursor:pointer;font:inherit}
+.db-v2-food-thumb{display:block;width:100%;max-height:220px;object-fit:cover;border-radius:12px;margin-top:10px}
+.db-v2-food-thumb-sm{width:40px;height:40px;object-fit:cover;border-radius:8px;flex:none}
+.db-v2-food-textarea{width:100%;box-sizing:border-box;margin-top:10px;padding:10px;border:1px solid var(--border);border-radius:10px;background:rgba(255,255,255,.03);color:var(--text);font-size:13px;resize:vertical}
 .db-v2-food-actions .btn{width:100%;max-width:none;margin-top:0;justify-content:center;text-align:center}
 @media(max-width:420px){.db-v2-food-actions{grid-template-columns:1fr}}
 @media(max-width:899px){#sec-dashboard .db-v2-feed-grid{grid-template-columns:1fr}}
@@ -3280,8 +3284,10 @@ function renderHealthCheckin() {
 // ==================== HOME FEED — FOOD (fase 3) ====================
 // Refeições por foto: câmera/upload com compressão no cliente →
 // POST /api/food/analyze (Gemini Vision, JSON validado no servidor) →
-// revisão editável → só o número confirmado é salvo em
-// state.nutritionDays (a foto é descartada, nunca persistida).
+// revisão editável → número confirmado + MINIATURA pequena da foto
+// (~320px, tetos abaixo) salvos em state.nutritionDays, pra rever/editar
+// a refeição depois. A foto em tamanho cheio é descartada. Rules atuais
+// permitem (nutritionDays é map com teto de chaves) — sem republicar.
 // Lógica pura separada da UI para teste (tests/food-ui.test.js).
 function foodMealTypeForHour(hour) {
   const h = Number(hour);
@@ -3326,6 +3332,9 @@ function foodItemsTotal(items) {
   return total;
 }
 
+const FOOD_THUMB_MAX_CHARS = 32768;
+const FOOD_THUMB_DAY_MAX_CHARS = 163840;
+const FOOD_THUMB_TOTAL_MAX_CHARS = 409600;
 function normalizeNutritionDays(raw) {
   const out = {};
   if(!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
@@ -3358,6 +3367,7 @@ function normalizeNutritionDays(raw) {
         if(typeof rawMeal.createdAt === 'string' && rawMeal.createdAt.length <= 64) {
           meal.createdAt = rawMeal.createdAt;
         }
+        if(isValidFoodThumb(rawMeal.thumb)) meal.thumb = rawMeal.thumb;
         meals.push(meal);
       }
     }
@@ -3372,7 +3382,76 @@ function normalizeNutritionDays(raw) {
   }
   const dates = Object.keys(out).sort();
   for(const d of dates.slice(0, Math.max(0, dates.length - 365))) delete out[d];
+  // Tetos de miniatura: por dia e no total (documento Firestore tem 1MB;
+  // refeição antiga perde a miniatura antes de estourar o sync).
+  let thumbBudget = FOOD_THUMB_TOTAL_MAX_CHARS;
+  for(const d of Object.keys(out).sort().reverse()) {
+    let dayBudget = FOOD_THUMB_DAY_MAX_CHARS;
+    for(const meal of out[d].meals) {
+      if(!meal.thumb) continue;
+      if(meal.thumb.length > dayBudget || meal.thumb.length > thumbBudget) {
+        delete meal.thumb;
+      } else {
+        dayBudget -= meal.thumb.length;
+        thumbBudget -= meal.thumb.length;
+      }
+    }
+  }
   return out;
+}
+
+function isValidFoodThumb(thumb) {
+  return typeof thumb === 'string'
+    && thumb.length <= FOOD_THUMB_MAX_CHARS
+    && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(thumb);
+}
+
+function updateFoodMeal(days, dateStr, mealId, patch, nowIso) {
+  const next = normalizeNutritionDays(days);
+  const day = next[dateStr];
+  if(!day) return next;
+  const idx = day.meals.findIndex(m => m.id === mealId);
+  if(idx < 0) return next;
+  const candidate = normalizeNutritionDays({
+    [dateStr]: { meals: [{ ...day.meals[idx], ...(patch || {}), id: mealId }], waterMl: 0 },
+  })[dateStr];
+  if(!candidate || !candidate.meals.length) return next;
+  day.meals[idx] = candidate.meals[0];
+  day.updatedAt = typeof nowIso === 'string' && nowIso ? nowIso : new Date().toISOString();
+  return normalizeNutritionDays(next);
+}
+
+function deleteFoodMeal(days, dateStr, mealId, nowIso) {
+  const next = normalizeNutritionDays(days);
+  const day = next[dateStr];
+  if(!day) return next;
+  day.meals = day.meals.filter(m => m.id !== mealId);
+  day.updatedAt = typeof nowIso === 'string' && nowIso ? nowIso : new Date().toISOString();
+  if(!day.meals.length && !day.waterMl) delete next[dateStr];
+  return normalizeNutritionDays(next);
+}
+
+// Troca os números de um item pelo recálculo da IA (renomear item),
+// preservando o nome que o usuário digitou.
+function applyFoodItemRecalc(items, idx, recalculated) {
+  const clean = normalizeFoodItems([recalculated]);
+  const next = normalizeFoodItems(items);
+  if(!clean.length || idx < 0 || idx >= next.length) return next;
+  next[idx] = { ...clean[0], name: next[idx].name };
+  return next;
+}
+
+function foodDraftFromAnalysis(analysis, type, thumb) {
+  const items = normalizeFoodItems(analysis && analysis.items);
+  if(!items.length) return null;
+  const draft = {
+    type: type || 'outra',
+    items,
+    confidence: analysis.confidence,
+    assumptions: Array.isArray(analysis.assumptions) ? analysis.assumptions : [],
+  };
+  if(isValidFoodThumb(thumb)) draft.thumb = thumb;
+  return draft;
 }
 
 function foodDayTotals(day) {
@@ -3427,8 +3506,12 @@ const FOOD_MEAL_LABELS = {
 };
 let _foodPanelOpen = false;
 let _foodMealType = null;
-let _foodDraft = null; // { type, items, confidence, assumptions } — revisão, ainda não salvo
+let _foodDraft = null; // { type, items, confidence, assumptions, thumb? } — revisão
+let _foodEditing = null; // cópia editável de refeição salva { id, type, items, thumb? }
+let _foodTextOpen = false;
+let _foodText = '';
 let _foodBusy = false;
+let _foodRecalcIdx = -1;
 let _foodError = '';
 
 function toggleFood() {
@@ -3576,7 +3659,22 @@ async function compressFoodImage(file) {
         bytes = data.length * 0.75;
         if(bytes >= 1500000 && attempt < 3) data = '';
       }
-      if(data) return { mimeType: 'image/jpeg', data };
+      if(data) {
+        // Miniatura ~320px pra rever a refeição depois (tetos no normalize).
+        let thumb = '';
+        try {
+          const tSize = foodTargetSize(decoded.width, decoded.height, 320);
+          const tCanvas = document.createElement('canvas');
+          tCanvas.width = tSize.width; tCanvas.height = tSize.height;
+          tCanvas.getContext('2d').drawImage(decoded.source, 0, 0, tSize.width, tSize.height);
+          for(const q of [0.55, 0.4, 0.3]) {
+            thumb = tCanvas.toDataURL('image/jpeg', q);
+            if(isValidFoodThumb(thumb)) break;
+            thumb = '';
+          }
+        } catch(e) { thumb = ''; }
+        return { mimeType: 'image/jpeg', data, thumb };
+      }
       size = foodTargetSize(size.width, size.height, Math.max(320, Math.round(Math.max(size.width, size.height) * 0.75)));
     }
     throw new Error(foodImageErrorMessage(foodImageKind(file), 'too-large'));
@@ -3586,7 +3684,7 @@ async function compressFoodImage(file) {
 }
 
 // Mesmo padrão de auth/App Check do Coach (callGeminiViaProxy).
-async function callFoodAnalyze(image, mealType) {
+async function callFoodAnalyze(payload) {
   const fbAuthGlobal = (typeof window !== 'undefined' && window._fbAuth) || null;
   let currentUser = fbAuthGlobal ? fbAuthGlobal.currentUser : null;
   if(!currentUser) currentUser = await ensureCoachAuth();
@@ -3598,7 +3696,7 @@ async function callFoodAnalyze(image, mealType) {
   const post = (token) => fetch('/api/food/analyze', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}`, ...appCheckHeaders },
-    body: JSON.stringify({ image, mealType }),
+    body: JSON.stringify(payload),
   });
   let res = await post(await currentUser.getIdToken());
   if(res.status === 401) {
@@ -3608,8 +3706,11 @@ async function callFoodAnalyze(image, mealType) {
   if(res.ok && body.analysis) return body.analysis;
   const code = body.code || '';
   console.warn('[food] Erro da análise:', res.status, code || '(sem código)');
-  if(code === 'FOOD_NOT_DETECTED') throw new Error('Não identifiquei comida nessa foto. Tente outra, com o prato bem visível.');
+  if(code === 'FOOD_NOT_DETECTED') throw new Error(body.message || 'Não identifiquei comida aí. Tente detalhar melhor.');
   if(code === 'INVALID_IMAGE') throw new Error('Essa imagem não foi aceita. Tente outra foto (JPG ou PNG).');
+  if(code === 'INVALID_TEXT' || code === 'INVALID_ITEM' || code === 'INVALID_INPUT') {
+    throw new Error(body.message || 'Entrada inválida. Confira e tente de novo.');
+  }
   if(res.status === 429) throw new Error(body.message || 'Limite diário de análises atingido. Tente amanhã.');
   if(res.status === 401) throw new Error('Sessão não identificada. Faça login e tente novamente.');
   throw new Error('A análise falhou agora. Tente novamente em instantes.');
@@ -3620,15 +3721,12 @@ async function onFoodPhotoSelected(file) {
   _foodBusy = true; _foodError = ''; _foodDraft = null; renderFood();
   try {
     const image = await compressFoodImage(file);
-    const analysis = await callFoodAnalyze(image, _foodMealType || 'outra');
-    const items = normalizeFoodItems(analysis.items);
-    if(!items.length) throw new Error('A análise não retornou itens. Tente outra foto.');
-    _foodDraft = {
-      type: _foodMealType || 'outra',
-      items,
-      confidence: analysis.confidence,
-      assumptions: Array.isArray(analysis.assumptions) ? analysis.assumptions : [],
-    };
+    const analysis = await callFoodAnalyze({
+      image: { mimeType: image.mimeType, data: image.data },
+      mealType: _foodMealType || 'outra',
+    });
+    _foodDraft = foodDraftFromAnalysis(analysis, _foodMealType || 'outra', image.thumb);
+    if(!_foodDraft) throw new Error('A análise não retornou itens. Tente outra foto.');
   } catch(e) {
     _foodError = e.message || 'A análise falhou agora. Tente novamente.';
   } finally {
@@ -3646,6 +3744,7 @@ function confirmFoodDraft() {
     items: _foodDraft.items,
     confidence: _foodDraft.confidence,
     assumptions: _foodDraft.assumptions,
+    thumb: _foodDraft.thumb,
   }, new Date().toISOString());
   const after = normalizeNutritionDays(state.nutritionDays)[today()];
   if(!after || after.meals.length === beforeCount) {
@@ -3660,6 +3759,86 @@ function confirmFoodDraft() {
 function discardFoodDraft() {
   _foodDraft = null; _foodError = '';
   renderFood();
+}
+
+async function onFoodTextSubmit() {
+  const text = _foodText.trim();
+  if(_foodBusy || text.length < 3) return;
+  _foodBusy = true; _foodError = ''; renderFood();
+  try {
+    const analysis = await callFoodAnalyze({ text, mealType: _foodMealType || 'outra' });
+    _foodDraft = foodDraftFromAnalysis(analysis, _foodMealType || 'outra');
+    if(!_foodDraft) throw new Error('Não identifiquei comida nessa descrição. Detalhe os alimentos ou lance manualmente.');
+    _foodText = ''; _foodTextOpen = false;
+  } catch(e) {
+    _foodError = (e.message || 'A análise falhou agora.')
+      + ' Você pode lançar manualmente item a item abaixo.';
+  } finally {
+    _foodBusy = false; renderFood();
+  }
+}
+
+function startFoodManualDraft() {
+  _foodDraft = {
+    type: _foodMealType || 'outra',
+    items: [{ name: '', grams: 100, kcal: 0, protein: 0, carbs: 0, fat: 0 }],
+    assumptions: ['Lançamento manual, sem estimativa da IA.'],
+  };
+  _foodError = ''; _foodTextOpen = false;
+  renderFood();
+}
+
+// Renomear item recalcula a estimativa dele via IA (texto). Falha da IA
+// não trava: mantém os números e avisa; edição manual sempre possível.
+async function recalcFoodItem(container, idx) {
+  const item = container.items[idx];
+  if(!item || !item.name.trim() || _foodRecalcIdx >= 0) return;
+  _foodRecalcIdx = idx; _foodError = ''; renderFood();
+  try {
+    const analysis = await callFoodAnalyze({
+      item: { name: item.name.trim(), grams: item.grams > 0 ? item.grams : undefined },
+    });
+    const recalculated = normalizeFoodItems(analysis.items)[0];
+    if(!recalculated) throw new Error('sem item');
+    container.items = applyFoodItemRecalc(container.items, idx, recalculated);
+  } catch(e) {
+    _foodError = 'Não consegui recalcular esse item agora — os números ficaram como estavam; ajuste manualmente se quiser.';
+  } finally {
+    _foodRecalcIdx = -1; renderFood();
+  }
+}
+
+function openFoodMealDetail(meal) {
+  _foodEditing = JSON.parse(JSON.stringify(meal));
+  _foodError = '';
+  renderFood();
+}
+function closeFoodMealDetail() {
+  _foodEditing = null; _foodError = '';
+  renderFood();
+}
+function saveFoodMealDetail() {
+  if(!_foodEditing) return;
+  const items = normalizeFoodItems(_foodEditing.items);
+  if(!items.length) {
+    _foodError = 'A refeição precisa de pelo menos um item com nome e números válidos.';
+    renderFood(); return;
+  }
+  state.nutritionDays = updateFoodMeal(state.nutritionDays, today(), _foodEditing.id, {
+    type: _foodEditing.type, items,
+  }, new Date().toISOString());
+  _foodEditing = null; _foodError = '';
+  save(); renderFood();
+  showToast('Refeição atualizada! 🍽️');
+}
+function deleteFoodMealDetail() {
+  if(!_foodEditing) return;
+  if(!confirm('Excluir essa refeição do dia?')) return;
+  state.nutritionDays = deleteFoodMeal(state.nutritionDays, today(), _foodEditing.id,
+    new Date().toISOString());
+  _foodEditing = null; _foodError = '';
+  save(); renderFood();
+  showToast('Refeição excluída.');
 }
 
 function renderFood() {
@@ -3692,10 +3871,20 @@ function renderFood() {
 
   if(day && day.meals.length) {
     for(const meal of day.meals) {
-      const row = el('div', 'db-v2-food-meal');
+      const row = el('button', 'db-v2-food-meal db-v2-food-meal-btn');
+      row.type = 'button';
+      row.title = 'Ver e editar essa refeição';
+      if(meal.thumb) {
+        const img = document.createElement('img');
+        img.className = 'db-v2-food-thumb-sm';
+        img.src = meal.thumb;
+        img.alt = '';
+        row.appendChild(img);
+      }
       row.appendChild(el('strong', '', FOOD_MEAL_LABELS[meal.type] || 'Refeição'));
       row.appendChild(el('span', '',
-        `${meal.items.map(i => i.name).join(', ')} · ${Math.round(meal.total.kcal)} kcal`));
+        `${meal.items.map(i => i.name).join(', ')} · ${Math.round(meal.total.kcal)} kcal ✎`));
+      row.onclick = () => openFoodMealDetail(meal);
       panel.appendChild(row);
     }
   } else {
@@ -3714,6 +3903,10 @@ function renderFood() {
 
   if(_foodError) panel.appendChild(el('div', 'db-v2-food-note', `⚠️ ${_foodError}`));
 
+  if(_foodEditing) {
+    panel.appendChild(renderFoodMealDetail(el));
+    return;
+  }
   if(_foodDraft) {
     panel.appendChild(renderFoodReview(el));
     return;
@@ -3756,38 +3949,59 @@ function renderFood() {
   galleryBtn.type = 'button';
   galleryBtn.disabled = _foodBusy;
   galleryBtn.onclick = () => galleryInput.click();
+  const textBtn = el('button', 'btn btn-ghost db-v2-cta', '✍️ DESCREVER / DIGITAR');
+  textBtn.type = 'button';
+  textBtn.disabled = _foodBusy;
+  textBtn.onclick = () => { _foodTextOpen = !_foodTextOpen; renderFood(); };
   const btnRow = el('div', 'db-v2-food-actions');
-  btnRow.append(photoBtn, galleryBtn, cameraInput, galleryInput);
+  btnRow.append(photoBtn, galleryBtn, textBtn, cameraInput, galleryInput);
   panel.appendChild(btnRow);
+  if(_foodTextOpen) {
+    const area = document.createElement('textarea');
+    area.className = 'db-v2-food-textarea';
+    area.rows = 3;
+    area.maxLength = 500;
+    area.placeholder = 'Ex.: 2 ovos mexidos, 1 pão francês com manteiga, café sem açúcar';
+    area.value = _foodText;
+    area.setAttribute('aria-label', 'Descrever a refeição');
+    area.oninput = () => { _foodText = area.value; };
+    panel.appendChild(area);
+    const textActions = el('div', 'db-v2-food-row');
+    const estimateBtn = el('button', 'btn btn-primary db-v2-cta',
+      _foodBusy ? 'ESTIMANDO…' : 'ESTIMAR COM IA');
+    estimateBtn.type = 'button';
+    estimateBtn.disabled = _foodBusy;
+    estimateBtn.onclick = onFoodTextSubmit;
+    const manualBtn = el('button', 'db-v2-food-chip', 'Lançar manualmente');
+    manualBtn.type = 'button';
+    manualBtn.onclick = startFoodManualDraft;
+    textActions.append(estimateBtn, manualBtn);
+    panel.appendChild(textActions);
+  }
   panel.appendChild(el('div', 'db-v2-food-note',
-    'Você revisa os alimentos e as estimativas antes de salvar. A foto não é guardada — só o número confirmado.'));
+    'Você revisa os alimentos e as estimativas antes de salvar. Da foto guardamos só uma miniatura pequena, pra você rever a refeição depois — a foto em tamanho cheio é descartada.'));
 }
 
-function renderFoodReview(el) {
+// Editor de itens compartilhado: revisão de registro novo e detalhe de
+// refeição salva. Renomear um item dispara recálculo via IA; números
+// sempre editáveis na mão.
+function renderFoodItemsEditor(el, container) {
   const wrap = document.createElement('div');
-  const draft = _foodDraft;
-  const total = foodItemsTotal(draft.items);
-  const head = el('div', 'db-v2-food-total');
-  head.append(document.createTextNode(`${Math.round(total.kcal)} kcal `));
-  const conf = typeof draft.confidence === 'number'
-    ? ` · confiança ${Math.round(draft.confidence * 100)}%` : '';
-  head.appendChild(el('small', '',
-    `${FOOD_MEAL_LABELS[draft.type] || 'Refeição'} · P ${Math.round(total.protein)}g · C ${Math.round(total.carbs)}g · G ${Math.round(total.fat)}g${conf}`));
-  wrap.appendChild(head);
-  if(draft.assumptions && draft.assumptions.length) {
-    wrap.appendChild(el('div', 'db-v2-food-note',
-      `Premissas da IA: ${draft.assumptions.join(' · ')}`));
-  }
   const fields = [
     ['grams', 'GRAMAS'], ['kcal', 'KCAL'], ['protein', 'PROTEÍNA g'],
     ['carbs', 'CARBO g'], ['fat', 'GORDURA g'],
   ];
-  draft.items.forEach((item, idx) => {
+  container.items.forEach((item, idx) => {
     const box = el('div', 'db-v2-food-item');
     const nameInput = document.createElement('input');
     nameInput.value = item.name;
+    nameInput.placeholder = 'Nome do alimento';
     nameInput.setAttribute('aria-label', 'Nome do alimento');
-    nameInput.onchange = () => { item.name = nameInput.value; };
+    nameInput.onchange = () => {
+      const renamed = nameInput.value.trim() && nameInput.value.trim() !== item.name;
+      item.name = nameInput.value;
+      if(renamed) recalcFoodItem(container, idx);
+    };
     box.appendChild(nameInput);
     const nums = el('div', 'db-v2-food-nums');
     for(const [field, label] of fields) {
@@ -3804,14 +4018,69 @@ function renderFoodReview(el) {
       nums.appendChild(lab);
     }
     box.appendChild(nums);
+    const row = el('div', 'db-v2-food-row');
+    const recalcBtn = el('button', 'db-v2-food-chip',
+      _foodRecalcIdx === idx ? 'Recalculando…' : '↻ Recalcular estimativa');
+    recalcBtn.type = 'button';
+    recalcBtn.disabled = _foodRecalcIdx >= 0;
+    recalcBtn.onclick = () => recalcFoodItem(container, idx);
     const removeBtn = el('button', 'db-v2-food-chip', 'Excluir item');
     removeBtn.type = 'button';
-    removeBtn.onclick = () => { draft.items.splice(idx, 1); renderFood(); };
-    const row = el('div', 'db-v2-food-row');
-    row.appendChild(removeBtn);
+    removeBtn.onclick = () => { container.items.splice(idx, 1); renderFood(); };
+    row.append(recalcBtn, removeBtn);
     box.appendChild(row);
     wrap.appendChild(box);
   });
+  const addRow = el('div', 'db-v2-food-row');
+  const addBtn = el('button', 'db-v2-food-chip', '+ Adicionar item');
+  addBtn.type = 'button';
+  addBtn.onclick = () => {
+    container.items.push({ name: '', grams: 100, kcal: 0, protein: 0, carbs: 0, fat: 0 });
+    renderFood();
+  };
+  addRow.appendChild(addBtn);
+  wrap.appendChild(addRow);
+  return wrap;
+}
+
+function renderFoodTypeChips(el, container) {
+  const typeRow = el('div', 'db-v2-food-row');
+  for(const type of Object.keys(FOOD_MEAL_LABELS)) {
+    const chip = el('button', 'db-v2-food-chip' + (container.type === type ? ' sel' : ''),
+      FOOD_MEAL_LABELS[type]);
+    chip.type = 'button';
+    chip.onclick = () => { container.type = type; renderFood(); };
+    typeRow.appendChild(chip);
+  }
+  return typeRow;
+}
+
+function renderFoodReview(el) {
+  const wrap = document.createElement('div');
+  const draft = _foodDraft;
+  const total = foodItemsTotal(draft.items);
+  const head = el('div', 'db-v2-food-total');
+  head.append(document.createTextNode(`${Math.round(total.kcal)} kcal `));
+  const conf = typeof draft.confidence === 'number'
+    ? ` · confiança ${Math.round(draft.confidence * 100)}%` : '';
+  head.appendChild(el('small', '',
+    `${FOOD_MEAL_LABELS[draft.type] || 'Refeição'} · P ${Math.round(total.protein)}g · C ${Math.round(total.carbs)}g · G ${Math.round(total.fat)}g${conf}`));
+  wrap.appendChild(head);
+  if(draft.thumb) {
+    const img = document.createElement('img');
+    img.className = 'db-v2-food-thumb';
+    img.src = draft.thumb;
+    img.alt = 'Miniatura da foto enviada';
+    wrap.appendChild(img);
+  }
+  wrap.appendChild(renderFoodTypeChips(el, draft));
+  if(draft.assumptions && draft.assumptions.length) {
+    wrap.appendChild(el('div', 'db-v2-food-note',
+      `Premissas da IA: ${draft.assumptions.join(' · ')}`));
+  }
+  wrap.appendChild(el('div', 'db-v2-food-note',
+    'Trocou o nome de um item? A estimativa dele recalcula sozinha.'));
+  wrap.appendChild(renderFoodItemsEditor(el, draft));
   const actions = el('div', 'db-v2-food-row');
   const confirmBtn = el('button', 'btn btn-primary db-v2-cta', 'CONFIRMAR E SALVAR');
   confirmBtn.type = 'button';
@@ -3821,6 +4090,50 @@ function renderFoodReview(el) {
   discardBtn.type = 'button';
   discardBtn.onclick = discardFoodDraft;
   actions.append(confirmBtn, discardBtn);
+  wrap.appendChild(actions);
+  return wrap;
+}
+
+// Detalhe da refeição salva (tocar na refeição): preview da miniatura,
+// corrigir tipo/itens, excluir refeição.
+function renderFoodMealDetail(el) {
+  const wrap = document.createElement('div');
+  const meal = _foodEditing;
+  const total = foodItemsTotal(meal.items);
+  const head = el('div', 'db-v2-food-total');
+  head.append(document.createTextNode(`${Math.round(total.kcal)} kcal `));
+  head.appendChild(el('small', '',
+    `${FOOD_MEAL_LABELS[meal.type] || 'Refeição'} · P ${Math.round(total.protein)}g · C ${Math.round(total.carbs)}g · G ${Math.round(total.fat)}g`));
+  wrap.appendChild(head);
+  if(meal.thumb) {
+    const img = document.createElement('img');
+    img.className = 'db-v2-food-thumb';
+    img.src = meal.thumb;
+    img.alt = 'Foto da refeição (miniatura)';
+    wrap.appendChild(img);
+  } else {
+    wrap.appendChild(el('div', 'db-v2-food-note',
+      'Sem foto dessa refeição (registrada antes da miniatura, ou por texto).'));
+  }
+  wrap.appendChild(el('div', 'db-v2-food-note', 'Tipo da refeição:'));
+  wrap.appendChild(renderFoodTypeChips(el, meal));
+  if(meal.assumptions && meal.assumptions.length) {
+    wrap.appendChild(el('div', 'db-v2-food-note',
+      `Premissas da IA: ${meal.assumptions.join(' · ')}`));
+  }
+  wrap.appendChild(renderFoodItemsEditor(el, meal));
+  const actions = el('div', 'db-v2-food-row');
+  const saveBtn = el('button', 'btn btn-primary db-v2-cta', 'SALVAR ALTERAÇÕES');
+  saveBtn.type = 'button';
+  saveBtn.disabled = !meal.items.length;
+  saveBtn.onclick = saveFoodMealDetail;
+  const backBtn = el('button', 'db-v2-food-chip', 'Voltar sem salvar');
+  backBtn.type = 'button';
+  backBtn.onclick = closeFoodMealDetail;
+  const deleteBtn = el('button', 'db-v2-food-chip', 'Excluir refeição');
+  deleteBtn.type = 'button';
+  deleteBtn.onclick = deleteFoodMealDetail;
+  actions.append(saveBtn, backBtn, deleteBtn);
   wrap.appendChild(actions);
   return wrap;
 }

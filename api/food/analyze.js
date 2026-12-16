@@ -20,11 +20,12 @@
 // Só consome cota em análise válida entregue (erro de validação,
 // bloqueio de segurança e resposta fora de formato não consomem).
 //
-// Request esperado (POST, JSON):
-//   {
-//     "image": { "mimeType": "image/jpeg", "data": "<base64>" },
-//     "mealType": "almoco"            // opcional, enum abaixo
-//   }
+// Request esperado (POST, JSON) — exatamente UMA entrada:
+//   { "image": { "mimeType": "image/jpeg", "data": "<base64>" },
+//     "mealType": "almoco" }                       // foto
+//   { "text": "2 ovos mexidos, 1 pão francês...", "mealType": "cafe-da-manha" }
+//   { "item": { "name": "crepioca", "grams": 120 } }  // renomear item:
+//        recalcula a estimativa daquele item (gramas mantidas se vierem)
 //
 // Limites da imagem (o cliente DEVE comprimir antes de enviar —
 // referência para a UI: redimensionar para no máximo 1024px no maior
@@ -92,6 +93,28 @@ const MAX_TOTAL_GRAMS = 4000;
 const MAX_TOTAL_KCAL = 6000;
 const MAX_ASSUMPTIONS = 6;
 const MAX_ASSUMPTION_CHARS = 160;
+
+const MAX_TEXT_CHARS = 500;
+const FOOD_TEXT_PROMPT = [
+  'Você é o analisador nutricional do PACEMAKER. O usuário descreveu',
+  'uma refeição em texto livre. Identifique cada alimento citado e',
+  'estime, por item: nome em português, quantidade em gramas, calorias',
+  '(kcal), proteína, carboidratos e gordura em gramas. Use as',
+  'quantidades citadas; quando não houver, assuma porção caseira',
+  'padrão e declare nas premissas. Responda SOMENTE com o JSON do',
+  'schema: items, confidence (0 a 1) e assumptions (premissas curtas',
+  'em português). Se o texto não descrever comida, retorne items',
+  'vazio e confidence baixa. Nunca invente alimento não citado.',
+].join(' ');
+const FOOD_ITEM_PROMPT = [
+  'Você é o analisador nutricional do PACEMAKER. Estime UM alimento',
+  'pelo nome (e gramas, se informadas): nome em português, gramas,',
+  'calorias (kcal), proteína, carboidratos e gordura em gramas.',
+  'Se as gramas forem informadas, mantenha exatamente essa quantidade.',
+  'Responda SOMENTE com o JSON do schema, com items contendo só esse',
+  'alimento, confidence (0 a 1) e assumptions curtas em português.',
+  'Se o nome não for um alimento, retorne items vazio.',
+].join(' ');
 
 const FOOD_PROMPT = [
   'Você é o analisador nutricional do PACEMAKER. A imagem é a foto de',
@@ -197,6 +220,41 @@ function validBody(body) {
     return `"mealType" deve ser um de: ${ALLOWED_MEAL_TYPES.join(', ')}.`;
   }
   return null;
+}
+
+// Entrada alternativa: texto livre ou item renomeado. Retorna
+// { kind: 'image'|'text'|'item', ... } ou { error, code }.
+function validateInput(body) {
+  const kinds = ['image', 'text', 'item'].filter((k) => body[k] !== undefined);
+  if (kinds.length !== 1) {
+    return { error: 'Envie exatamente uma entrada: "image", "text" ou "item".', code: 'INVALID_INPUT' };
+  }
+  if (kinds[0] === 'image') {
+    const image = validateImage(body.image);
+    if (image.error) return { error: image.error, code: 'INVALID_IMAGE' };
+    return { kind: 'image', image };
+  }
+  if (kinds[0] === 'text') {
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    if (text.length < 3 || text.length > MAX_TEXT_CHARS) {
+      return { error: `Descreva a refeição em até ${MAX_TEXT_CHARS} caracteres.`, code: 'INVALID_TEXT' };
+    }
+    return { kind: 'text', text };
+  }
+  const item = body.item;
+  const name = item && typeof item.name === 'string' ? item.name.trim() : '';
+  if (!name || name.length > MAX_ITEM_NAME_CHARS) {
+    return { error: 'Informe o nome do alimento (até 80 caracteres).', code: 'INVALID_ITEM' };
+  }
+  let grams;
+  if (item.grams !== undefined) {
+    grams = Number(item.grams);
+    if (!Number.isFinite(grams) || grams <= 0 || grams > MAX_GRAMS_PER_ITEM) {
+      return { error: 'Gramas do item fora do intervalo aceito.', code: 'INVALID_ITEM' };
+    }
+    grams = Math.round(grams);
+  }
+  return { kind: 'item', item: { name, grams } };
 }
 
 // ── Validação/sanitização da análise do modelo ───────────────────────────
@@ -321,9 +379,9 @@ module.exports = async function handler(req, res) {
     res.status(400).json({ message: bodyError });
     return;
   }
-  const image = validateImage(body.image);
-  if (image.error) {
-    res.status(400).json({ code: 'INVALID_IMAGE', message: image.error });
+  const input = validateInput(body);
+  if (input.error) {
+    res.status(400).json({ code: input.code, message: input.error });
     return;
   }
 
@@ -358,14 +416,15 @@ module.exports = async function handler(req, res) {
   const mealHint = body.mealType
     ? ` A refeição registrada é: ${body.mealType.replace(/-/g, ' ')}.`
     : '';
+  const parts = input.kind === 'image'
+    ? [{ text: FOOD_PROMPT + mealHint },
+       { inlineData: { mimeType: input.image.mimeType, data: input.image.data } }]
+    : input.kind === 'text'
+      ? [{ text: `${FOOD_TEXT_PROMPT}${mealHint}\n\nDescrição do usuário: ${input.text}` }]
+      : [{ text: `${FOOD_ITEM_PROMPT}\n\nAlimento: ${input.item.name}`
+          + (input.item.grams ? `\nGramas: ${input.item.grams}` : '') }];
   const geminiBody = {
-    contents: [{
-      role: 'user',
-      parts: [
-        { text: FOOD_PROMPT + mealHint },
-        { inlineData: { mimeType: image.mimeType, data: image.data } },
-      ],
-    }],
+    contents: [{ role: 'user', parts }],
     generationConfig: {
       maxOutputTokens: 2048,
       temperature: 0.2,
@@ -396,7 +455,7 @@ module.exports = async function handler(req, res) {
     );
   } catch (e) {
     logEvent('error', SERVICE, 'UPSTREAM_UNAVAILABLE', { status: 502, latencyMs: Date.now() - upstreamStart, model: MODEL });
-    res.status(502).json({ code: 'UPSTREAM_UNAVAILABLE', message: 'Não foi possível analisar a foto. Tente novamente.' });
+    res.status(502).json({ code: 'UPSTREAM_UNAVAILABLE', message: 'Não foi possível analisar agora. Tente novamente.' });
     return;
   }
 
@@ -431,7 +490,7 @@ module.exports = async function handler(req, res) {
     });
     res.status(422).json({
       code: 'SAFETY_BLOCKED',
-      message: 'Não foi possível analisar essa foto. Tente outra.',
+      message: 'Não foi possível analisar isso. Tente de outro jeito.',
     });
     return;
   }
@@ -445,7 +504,9 @@ module.exports = async function handler(req, res) {
     logEvent('info', SERVICE, 'FOOD_NOT_DETECTED', { status: 422, latencyMs: Date.now() - upstreamStart, model: MODEL });
     res.status(422).json({
       code: 'FOOD_NOT_DETECTED',
-      message: 'Não identifiquei comida nessa foto. Tente outra, mais de perto do prato.',
+      message: input.kind === 'image'
+        ? 'Não identifiquei comida nessa foto. Tente outra, mais de perto do prato.'
+        : 'Não identifiquei comida nessa descrição. Tente detalhar os alimentos.',
     });
     return;
   }
@@ -456,7 +517,7 @@ module.exports = async function handler(req, res) {
     });
     res.status(502).json({
       code: 'UPSTREAM_INVALID',
-      message: 'A análise voltou fora do formato esperado. Tente outra foto.',
+      message: 'A análise voltou fora do formato esperado. Tente novamente.',
     });
     return;
   }
@@ -478,6 +539,7 @@ module.exports = async function handler(req, res) {
 
 // Exposto só para os testes.
 module.exports.validateImage = validateImage;
+module.exports.validateInput = validateInput;
 module.exports.parseAnalysis = parseAnalysis;
 module.exports.MAX_IMAGE_BYTES = MAX_IMAGE_BYTES;
 module.exports.ALLOWED_MIME_TYPES = ALLOWED_MIME_TYPES;

@@ -17,8 +17,11 @@ function extract(name) {
 
 const sandbox = {};
 vm.createContext(sandbox);
+const thumbConsts = html.match(/const FOOD_THUMB_MAX_CHARS[\s\S]*?FOOD_THUMB_TOTAL_MAX_CHARS = \d+;/)[0];
 vm.runInContext(
   [
+    thumbConsts,
+    extract('isValidFoodThumb'),
     extract('foodMealTypeForHour'),
     extract('normalizeFoodItems'),
     extract('foodItemsTotal'),
@@ -61,7 +64,7 @@ test('edição de item recalcula o total da revisão', () => {
   assert.equal(foodItemsTotal(edited.slice(1)).kcal, 87);
 });
 
-test('salvar refeição confirmada: total somado dos itens, foto não entra', () => {
+test('salvar refeição confirmada: total somado dos itens, foto cheia não entra', () => {
   const days = addFoodMeal({}, '2026-12-15', {
     id: 'meal-1', type: 'jantar', items: ITEMS,
     confidence: 0.9, assumptions: ['Frango sem óleo'],
@@ -72,7 +75,7 @@ test('salvar refeição confirmada: total somado dos itens, foto não entra', ()
   assert.equal(meal.confidence, 0.9);
   assert.deepEqual(plain(meal.assumptions), ['Frango sem óleo']);
   assert.equal(meal.createdAt, '2026-12-15T22:00:00.000Z');
-  assert.ok(!('photo' in meal), 'foto nunca é persistida');
+  assert.ok(!('photo' in meal), 'foto cheia nunca é persistida (só miniatura validada)');
 });
 
 test('descartar/inválido não salva: refeição sem itens é ignorada', () => {
