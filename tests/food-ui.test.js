@@ -119,7 +119,7 @@ test('guarda: card Food ativo, endpoint e compressão presentes', () => {
   assert.ok(!html.includes('<em>food</em></span>\n              <span class="db-v2-feed-desc">Registre refeições e acompanhe sua alimentação.</span>\n              <span class="db-v2-feed-tag">EM BREVE</span>'),
     'card Food ainda está EM BREVE');
   assert.ok(html.includes("fetch('/api/food/analyze'"), 'UI não chama o backend do #94');
-  assert.ok(html.includes('1024 / Math.max'), 'compressão ≤1024px ausente');
+  assert.ok(html.includes('foodTargetSize(decoded.width, decoded.height, 1024)'), 'compressão ≤1024px ausente');
   assert.ok(html.includes('nutritionDays: normalizeNutritionDays(state.nutritionDays)'),
     'nutritionDays fora do payload de sync');
 });

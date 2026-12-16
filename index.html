@@ -1246,27 +1246,33 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
 #sec-dashboard .db-v2-feed-desc{color:var(--text2);font-size:12px;line-height:1.55}
 #sec-dashboard .db-v2-feed-tag{margin-top:auto;color:var(--accent);font-family:var(--mono);font-size:8px;letter-spacing:.14em}
 #sec-dashboard .db-v2-feed-card.is-soon .db-v2-feed-tag{color:var(--text3)}
-#sec-dashboard .db-v2-health-panel{margin-top:12px;padding:16px;border:1px solid var(--border);border-radius:var(--r-card);background:rgba(255,255,255,.02)}
-#sec-dashboard .db-v2-health-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0}
-#sec-dashboard .db-v2-health-row strong{color:var(--text);font-family:var(--display);font-size:13px}
-#sec-dashboard .db-v2-health-row small{display:block;color:var(--text3);font-size:10px;margin-top:2px}
-#sec-dashboard .db-v2-health-opts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-#sec-dashboard .db-v2-health-opt{min-width:36px;padding:8px 10px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text2);font-family:var(--mono);font-size:11px;cursor:pointer}
-#sec-dashboard .db-v2-health-opt.sel{border-color:var(--accent);background:rgba(197,243,106,.14);color:var(--accent)}
-#sec-dashboard .db-v2-health-history{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);color:var(--text2);font-family:var(--mono);font-size:10px;line-height:1.9}
-#sec-dashboard .db-v2-food-panel{margin-top:12px;padding:16px;border:1px solid var(--border);border-radius:var(--r-card);background:rgba(255,255,255,.02)}
-#sec-dashboard .db-v2-food-total{color:var(--text);font-family:var(--display);font-size:26px;font-weight:750;letter-spacing:-.04em}
-#sec-dashboard .db-v2-food-total small{color:var(--text2);font-family:var(--mono);font-size:10px;letter-spacing:.06em}
-#sec-dashboard .db-v2-food-meal{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--border);color:var(--text2);font-size:12px}
-#sec-dashboard .db-v2-food-meal strong{color:var(--text);font-family:var(--display);font-size:13px}
-#sec-dashboard .db-v2-food-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
-#sec-dashboard .db-v2-food-chip{padding:8px 11px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text2);font-family:var(--mono);font-size:10px;cursor:pointer}
-#sec-dashboard .db-v2-food-chip.sel{border-color:var(--accent);background:rgba(197,243,106,.14);color:var(--accent)}
-#sec-dashboard .db-v2-food-note{color:var(--text2);font-size:11px;line-height:1.6;margin-top:10px}
-#sec-dashboard .db-v2-food-item{padding:10px 0;border-top:1px solid var(--border)}
-#sec-dashboard .db-v2-food-item input{width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,.03);color:var(--text);font-size:12px}
-#sec-dashboard .db-v2-food-nums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:6px}
-#sec-dashboard .db-v2-food-nums label{color:var(--text3);font-family:var(--mono);font-size:8px;letter-spacing:.06em}
+.db-v2-health-panel{padding:16px;border:1px solid var(--border);border-radius:var(--r-card);background:rgba(255,255,255,.02)}
+.db-v2-health-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0}
+.db-v2-health-row strong{color:var(--text);font-family:var(--display);font-size:13px}
+.db-v2-health-row small{display:block;color:var(--text3);font-size:10px;margin-top:2px}
+.db-v2-health-opts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.db-v2-health-opt{min-width:36px;padding:8px 10px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text2);font-family:var(--mono);font-size:11px;cursor:pointer}
+.db-v2-health-opt.sel{border-color:var(--accent);background:rgba(197,243,106,.14);color:var(--accent)}
+.db-v2-health-history{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);color:var(--text2);font-family:var(--mono);font-size:10px;line-height:1.9}
+.db-v2-food-panel{padding:16px;border:1px solid var(--border);border-radius:var(--r-card);background:rgba(255,255,255,.02)}
+.db-v2-food-total{color:var(--text);font-family:var(--display);font-size:26px;font-weight:750;letter-spacing:-.04em}
+.db-v2-food-total small{color:var(--text2);font-family:var(--mono);font-size:10px;letter-spacing:.06em}
+.db-v2-food-meal{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--border);color:var(--text2);font-size:12px}
+.db-v2-food-meal strong{color:var(--text);font-family:var(--display);font-size:13px}
+.db-v2-food-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.db-v2-food-chip{padding:8px 11px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text2);font-family:var(--mono);font-size:10px;cursor:pointer}
+.db-v2-food-chip.sel{border-color:var(--accent);background:rgba(197,243,106,.14);color:var(--accent)}
+.db-v2-food-note{color:var(--text2);font-size:11px;line-height:1.6;margin-top:10px}
+.db-v2-food-item{padding:10px 0;border-top:1px solid var(--border)}
+.db-v2-food-item input{width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,.03);color:var(--text);font-size:12px}
+.db-v2-food-nums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:6px}
+.db-v2-food-nums label{color:var(--text3);font-family:var(--mono);font-size:8px;letter-spacing:.06em}
+.db-v2-feed-modal .modal{overscroll-behavior:contain}
+.db-v2-feed-modal .modal-title{font-family:var(--display);letter-spacing:-.03em}
+.db-v2-feed-modal .modal-title em{color:var(--accent);font-style:normal}
+.db-v2-food-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.db-v2-food-actions .btn{width:100%;max-width:none;margin-top:0;justify-content:center;text-align:center}
+@media(max-width:420px){.db-v2-food-actions{grid-template-columns:1fr}}
 @media(max-width:899px){#sec-dashboard .db-v2-feed-grid{grid-template-columns:1fr}}
 #sec-dashboard .db-v2-legacy{display:none!important}
 @media(min-width:900px){
@@ -1429,8 +1435,6 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
               <span class="db-v2-feed-tag" id="db-health-tag">CHECK-IN DE HOJE →</span>
             </button>
           </div>
-          <div class="db-v2-health-panel" id="db-health-panel" style="display:none"></div>
-          <div class="db-v2-food-panel" id="db-food-panel" style="display:none"></div>
         </section>
 
         <section class="db-v2-block db-v2-next" id="db-next-card" aria-labelledby="db-next-heading">
@@ -1994,6 +1998,22 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
 </div>
 
 <!-- MODAL: Advanced Parameters -->
+<div class="modal-overlay db-v2-feed-modal" id="modal-food" aria-hidden="true" onclick="if(event.target===this)closeFoodModal()">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-food-title">
+    <div class="modal-title"><span id="modal-food-title"><em>food</em></span>
+      <button type="button" class="modal-close" onclick="closeFoodModal()" aria-label="Fechar Food">×</button></div>
+    <div class="db-v2-food-panel" id="db-food-panel"></div>
+  </div>
+</div>
+
+<div class="modal-overlay db-v2-feed-modal" id="modal-health" aria-hidden="true" onclick="if(event.target===this)closeHealthModal()">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-health-title">
+    <div class="modal-title"><span id="modal-health-title"><em>health</em></span>
+      <button type="button" class="modal-close" onclick="closeHealthModal()" aria-label="Fechar Health">×</button></div>
+    <div class="db-v2-health-panel" id="db-health-panel"></div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-params">
   <div class="modal">
     <div class="modal-title">
@@ -3162,9 +3182,43 @@ function buildHealthCoachBlock(checkins, todayStr) {
     + `\nConsidere energia/sono baixos e dor >= 2 ao dosar a carga: dor moderada/forte pede conservadorismo e avaliação profissional se persistir.\n`;
 }
 
+// Pop-up (modal) dos cards Food/Health: mesmo padrão .modal-overlay do app,
+// com scroll do fundo travado, foco no fechar e retorno do foco ao card.
+let _feedModalReturnFocus = null;
+function openFeedModal(id) {
+  const overlay = document.getElementById(id);
+  if(!overlay) return;
+  _feedModalReturnFocus = document.activeElement;
+  overlay.classList.add('show');
+  overlay.setAttribute('aria-hidden', 'false');
+  document.body.style.overflow = 'hidden';
+  const closeBtn = overlay.querySelector('.modal-close');
+  if(closeBtn) closeBtn.focus();
+}
+function closeFeedModal(id) {
+  const overlay = document.getElementById(id);
+  if(!overlay) return;
+  overlay.classList.remove('show');
+  overlay.setAttribute('aria-hidden', 'true');
+  if(!document.querySelector('.modal-overlay.show')) document.body.style.overflow = '';
+  if(_feedModalReturnFocus && _feedModalReturnFocus.focus) _feedModalReturnFocus.focus();
+  _feedModalReturnFocus = null;
+}
+document.addEventListener('keydown', (e) => {
+  if(e.key !== 'Escape') return;
+  if(_foodPanelOpen) closeFoodModal();
+  else if(_healthPanelOpen) closeHealthModal();
+});
+
 let _healthPanelOpen = false;
 function toggleHealthCheckin() {
-  _healthPanelOpen = !_healthPanelOpen;
+  _healthPanelOpen = true;
+  renderHealthCheckin();
+  openFeedModal('modal-health');
+}
+function closeHealthModal() {
+  _healthPanelOpen = false;
+  closeFeedModal('modal-health');
   renderHealthCheckin();
 }
 function setHealthCheckin(field, value) {
@@ -3183,8 +3237,6 @@ function renderHealthCheckin() {
   if(tagEl) tagEl.textContent = done ? 'FEITO HOJE ✓ · EDITAR' : 'CHECK-IN DE HOJE →';
   if(card) card.setAttribute('aria-expanded', _healthPanelOpen ? 'true' : 'false');
   if(!panel) return;
-  panel.style.display = _healthPanelOpen ? '' : 'none';
-  if(!_healthPanelOpen) return;
   const rows = [
     { field: 'energy', label: 'Energia', hint: '1 baixa · 5 alta', options: [1,2,3,4,5] },
     { field: 'sleep', label: 'Sono', hint: '1 ruim · 5 ótimo', options: [1,2,3,4,5] },
@@ -3380,43 +3432,156 @@ let _foodBusy = false;
 let _foodError = '';
 
 function toggleFood() {
-  _foodPanelOpen = !_foodPanelOpen;
-  if(_foodPanelOpen && !_foodMealType) {
+  _foodPanelOpen = true;
+  if(!_foodMealType) {
     const now = new Date();
     _foodMealType = foodMealTypeForHour(now.getHours() + now.getMinutes() / 60);
   }
   renderFood();
+  openFeedModal('modal-food');
+}
+function closeFoodModal() {
+  _foodPanelOpen = false;
+  closeFeedModal('modal-food');
+  renderFood();
 }
 
 // Compressão no cliente: maior lado ≤1024px, JPEG ~0,8 mirando <1,5 MB.
-// HEIC/HEIF: o navegador decodifica via <img>/canvas quando suporta
-// (Safari sim); sem suporte, erro claro pedindo outra foto/formato.
-async function compressFoodImage(file) {
-  const url = URL.createObjectURL(file);
+// Bug 15/12 (iPhone): o decode único via <img> em resolução cheia caía no
+// onerror ("Não consegui ler essa foto") — HEIC do iOS e/ou memória ao
+// decodificar foto grande. Agora: createImageBitmap já reduzindo no decode
+// → <img>+decode() → FileReader; canvas.toBlob (sem dataURL gigante);
+// base64 em chunks. Os inputs pedem só jpeg/png/webp: no iPhone isso faz o
+// seletor/câmera converter HEIC→JPEG na origem; HEIC que chegar mesmo assim
+// é tentado nos decoders (Safari decodifica) e o erro diz a causa e a saída.
+function foodImageKind(file) {
+  const type = String((file && file.type) || '').toLowerCase();
+  const name = String((file && file.name) || '').toLowerCase();
+  if(type.includes('heic') || type.includes('heif') || /\.(heic|heif)$/.test(name)) return 'heic';
+  if(type.includes('jpeg') || type.includes('jpg') || /\.jpe?g$/.test(name)) return 'jpeg';
+  if(type.includes('png') || /\.png$/.test(name)) return 'png';
+  if(type.includes('webp') || /\.webp$/.test(name)) return 'webp';
+  if(type.startsWith('image/')) return 'other';
+  return 'unknown';
+}
+
+function foodImageErrorMessage(kind, stage) {
+  if(stage === 'too-large') {
+    return 'Essa foto ficou grande demais mesmo comprimida. Tente outra, ou envie da galeria.';
+  }
+  if(kind === 'heic') {
+    return 'Seu iPhone salvou essa foto em HEIC e o navegador não conseguiu converter. '
+      + 'Use ENVIAR DA GALERIA (o iPhone converte pra JPG) ou Ajustes → Câmera → '
+      + 'Formatos → Mais compatível, e fotografe de novo.';
+  }
+  if(kind === 'unknown') {
+    return 'Isso não parece uma foto. Envie uma imagem JPG ou PNG da galeria.';
+  }
+  return 'Não consegui abrir essa foto neste aparelho. Tente ENVIAR DA GALERIA ou outra imagem (JPG ou PNG).';
+}
+
+function foodTargetSize(width, height, maxSide) {
+  const max = Number.isFinite(maxSide) && maxSide > 0 ? maxSide : 1024;
+  const w = Number(width), hgt = Number(height);
+  if(!Number.isFinite(w) || !Number.isFinite(hgt) || w <= 0 || hgt <= 0) return null;
+  const scale = Math.min(1, max / Math.max(w, hgt));
+  return { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(hgt * scale)) };
+}
+
+async function foodBlobToBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for(let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+async function decodeFoodImage(file) {
+  const errors = [];
+  if(typeof createImageBitmap === 'function') {
+    // Reduz já no decode (memória) quando o navegador aceita as opções;
+    // Safari antigo rejeita opções desconhecidas → tenta sem elas.
+    for(const opts of [{ imageOrientation: 'from-image', resizeWidth: 1024 },
+                       { imageOrientation: 'from-image' }, undefined]) {
+      try {
+        const bitmap = opts ? await createImageBitmap(file, opts) : await createImageBitmap(file);
+        if(bitmap.width > 0 && bitmap.height > 0) {
+          return { source: bitmap, width: bitmap.width, height: bitmap.height,
+                   cleanup: () => { if(bitmap.close) bitmap.close(); } };
+        }
+        errors.push('bitmap vazio');
+      } catch(e) { errors.push(e && e.message); }
+    }
+  }
+  const loadImg = (src) => new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('img onerror'));
+    el.src = src;
+    if(el.decode) el.decode().then(() => resolve(el)).catch(() => { /* onerror decide */ });
+  });
   try {
-    const img = await new Promise((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Não consegui ler essa foto. Tente outra imagem (JPG ou PNG).'));
-      el.src = url;
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await loadImg(url);
+      if(img.naturalWidth > 0) {
+        return { source: img, width: img.naturalWidth, height: img.naturalHeight,
+                 cleanup: () => URL.revokeObjectURL(url) };
+      }
+      errors.push('img sem dimensões');
+    } catch(e) { errors.push(e && e.message); URL.revokeObjectURL(url); }
+  } catch(e) { errors.push(e && e.message); }
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('FileReader'));
+      reader.readAsDataURL(file);
     });
-    let scale = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
+    const img = await loadImg(dataUrl);
+    if(img.naturalWidth > 0) {
+      return { source: img, width: img.naturalWidth, height: img.naturalHeight, cleanup: () => {} };
+    }
+    errors.push('dataURL sem dimensões');
+  } catch(e) { errors.push(e && e.message); }
+  console.warn('[food] decode falhou:', foodImageKind(file), errors.filter(Boolean).join(' | '));
+  throw new Error(foodImageErrorMessage(foodImageKind(file), 'decode'));
+}
+
+async function compressFoodImage(file) {
+  if(!file) throw new Error(foodImageErrorMessage('unknown', 'decode'));
+  const decoded = await decodeFoodImage(file);
+  try {
+    let size = foodTargetSize(decoded.width, decoded.height, 1024);
+    if(!size) throw new Error(foodImageErrorMessage(foodImageKind(file), 'decode'));
     for(let attempt = 0; attempt < 4; attempt++) {
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.width = size.width;
+      canvas.height = size.height;
+      canvas.getContext('2d').drawImage(decoded.source, 0, 0, size.width, size.height);
       const quality = attempt === 0 ? 0.8 : 0.65;
-      const dataUrl = canvas.toDataURL('image/jpeg', quality);
-      const data = dataUrl.split(',')[1] || '';
-      if(data.length * 0.75 < 1500000 || attempt === 3) {
-        return { mimeType: 'image/jpeg', data };
+      const blob = await new Promise((resolve) => {
+        if(canvas.toBlob) canvas.toBlob(resolve, 'image/jpeg', quality);
+        else resolve(null);
+      });
+      let data = '';
+      let bytes = 0;
+      if(blob && blob.size > 0) {
+        bytes = blob.size;
+        if(bytes < 1500000 || attempt === 3) data = await foodBlobToBase64(blob);
+      } else {
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        data = dataUrl.split(',')[1] || '';
+        bytes = data.length * 0.75;
+        if(bytes >= 1500000 && attempt < 3) data = '';
       }
-      scale *= 0.75;
+      if(data) return { mimeType: 'image/jpeg', data };
+      size = foodTargetSize(size.width, size.height, Math.max(320, Math.round(Math.max(size.width, size.height) * 0.75)));
     }
-    throw new Error('Foto grande demais mesmo comprimida. Tente outra.');
+    throw new Error(foodImageErrorMessage(foodImageKind(file), 'too-large'));
   } finally {
-    URL.revokeObjectURL(url);
+    decoded.cleanup();
   }
 }
 
@@ -3511,8 +3676,6 @@ function renderFood() {
   }
   if(card) card.setAttribute('aria-expanded', _foodPanelOpen ? 'true' : 'false');
   if(!panel) return;
-  panel.style.display = _foodPanelOpen ? '' : 'none';
-  if(!_foodPanelOpen) return;
   panel.innerHTML = '';
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -3567,19 +3730,34 @@ function renderFood() {
   }
   panel.appendChild(typeRow);
 
-  const fileInput = document.createElement('input');
-  fileInput.type = 'file';
-  fileInput.accept = 'image/*';
-  fileInput.setAttribute('capture', 'environment');
-  fileInput.style.display = 'none';
-  fileInput.onchange = () => { onFoodPhotoSelected(fileInput.files && fileInput.files[0]); };
+  // Duas entradas: câmera (capture) e galeria (sem capture). accept só
+  // jpeg/png/webp faz o iPhone converter HEIC→JPEG na origem.
+  const makeInput = (capture) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/jpeg,image/png,image/webp';
+    if(capture) input.setAttribute('capture', 'environment');
+    input.style.display = 'none';
+    input.onchange = () => {
+      const file = input.files && input.files[0];
+      input.value = ''; // permite reenviar a mesma foto após erro
+      onFoodPhotoSelected(file);
+    };
+    return input;
+  };
+  const cameraInput = makeInput(true);
+  const galleryInput = makeInput(false);
   const photoBtn = el('button', 'btn btn-primary db-v2-cta',
-    _foodBusy ? 'ANALISANDO COM IA…' : '📷 FOTOGRAFAR O PRATO');
+    _foodBusy ? 'ANALISANDO COM IA…' : '📷 FOTOGRAFAR');
   photoBtn.type = 'button';
   photoBtn.disabled = _foodBusy;
-  photoBtn.onclick = () => fileInput.click();
-  const btnRow = el('div', 'db-v2-food-row');
-  btnRow.append(photoBtn, fileInput);
+  photoBtn.onclick = () => cameraInput.click();
+  const galleryBtn = el('button', 'btn btn-ghost db-v2-cta', '🖼️ ENVIAR DA GALERIA');
+  galleryBtn.type = 'button';
+  galleryBtn.disabled = _foodBusy;
+  galleryBtn.onclick = () => galleryInput.click();
+  const btnRow = el('div', 'db-v2-food-actions');
+  btnRow.append(photoBtn, galleryBtn, cameraInput, galleryInput);
   panel.appendChild(btnRow);
   panel.appendChild(el('div', 'db-v2-food-note',
     'Você revisa os alimentos e as estimativas antes de salvar. A foto não é guardada — só o número confirmado.'));
