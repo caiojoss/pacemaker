@@ -1276,6 +1276,17 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
 .db-v2-food-thumb-sm{width:40px;height:40px;object-fit:cover;border-radius:8px;flex:none}
 .db-v2-food-textarea{width:100%;box-sizing:border-box;margin-top:10px;padding:10px;border:1px solid var(--border);border-radius:10px;background:rgba(255,255,255,.03);color:var(--text);font-size:13px;resize:vertical}
 .db-v2-food-actions .btn{width:100%;max-width:none;margin-top:0;justify-content:center;text-align:center}
+.db-v2-feed-badge{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:var(--accent);color:#101408;font-family:var(--mono);font-size:11px;font-weight:800;margin-left:6px;vertical-align:middle}
+.db-v2-goal-progress{margin-top:10px}
+.db-v2-goal-bar{height:8px;border-radius:999px;background:rgba(255,255,255,.07);overflow:hidden;margin-top:6px}
+.db-v2-goal-bar-fill{height:100%;border-radius:999px;background:var(--accent);transition:width .3s}
+.db-v2-goal-bar-fill.over{background:#f5a66a}
+.db-v2-goal-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.db-v2-goal-field{display:flex;flex-direction:column;gap:5px;color:var(--text3);font-family:var(--mono);font-size:9px;letter-spacing:.06em}
+.db-v2-goal-field input{width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--border);border-radius:10px;background:rgba(255,255,255,.03);color:var(--text);font-size:14px}
+.db-v2-goal-result{margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+.db-v2-food-history{margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+.db-v2-food-history-title{color:var(--text);font-family:var(--display);font-size:13px;font-weight:700}
 @media(max-width:420px){.db-v2-food-actions{grid-template-columns:1fr}}
 @media(max-width:899px){#sec-dashboard .db-v2-feed-grid{grid-template-columns:1fr}}
 #sec-dashboard .db-v2-legacy{display:none!important}
@@ -1436,7 +1447,7 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
             <button type="button" class="db-v2-feed-card" onclick="toggleHealthCheckin()" aria-expanded="false" id="db-health-card">
               <span class="db-v2-feed-name"><em>health</em></span>
               <span class="db-v2-feed-desc">Como você está se sentindo com o treino, dia a dia.</span>
-              <span class="db-v2-feed-tag" id="db-health-tag">CHECK-IN DE HOJE →</span>
+              <span class="db-v2-feed-tag" id="db-health-tag">CHECK-IN DE HOJE →</span><span class="db-v2-feed-badge" id="db-health-badge" hidden aria-label="Check-in de hoje pendente">?</span>
             </button>
           </div>
         </section>
@@ -2015,6 +2026,30 @@ button:not(:disabled),[role="button"],[onclick]{transition-timing-function:var(-
     <div class="modal-title"><span id="modal-health-title"><em>health</em></span>
       <button type="button" class="modal-close" onclick="closeHealthModal()" aria-label="Fechar Health">×</button></div>
     <div class="db-v2-health-panel" id="db-health-panel"></div>
+  </div>
+</div>
+
+<div class="modal-overlay db-v2-feed-modal" id="modal-whatsnew" aria-hidden="true" onclick="if(event.target===this)closeWhatsNew()">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-whatsnew-title">
+    <div class="modal-title"><span id="modal-whatsnew-title">olha a <em>novidade</em> 🎉</span>
+      <button type="button" class="modal-close" onclick="closeWhatsNew()" aria-label="Fechar novidade">×</button></div>
+    <div class="db-v2-food-panel" id="db-whatsnew-panel"></div>
+  </div>
+</div>
+
+<div class="modal-overlay db-v2-feed-modal" id="modal-goal" aria-hidden="true" onclick="if(event.target===this)closeFeedModal('modal-goal')">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-goal-title">
+    <div class="modal-title"><span id="modal-goal-title">minha <em>meta</em> 🎯</span>
+      <button type="button" class="modal-close" onclick="closeFeedModal('modal-goal')" aria-label="Fechar meta">×</button></div>
+    <div class="db-v2-food-panel" id="db-goal-panel"></div>
+  </div>
+</div>
+
+<div class="modal-overlay db-v2-feed-modal" id="modal-health-reminder" aria-hidden="true" onclick="if(event.target===this)closeFeedModal('modal-health-reminder')">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-health-reminder-title">
+    <div class="modal-title"><span id="modal-health-reminder-title">como você está <em>hoje</em>?</span>
+      <button type="button" class="modal-close" onclick="closeFeedModal('modal-health-reminder')" aria-label="Fechar lembrete">×</button></div>
+    <div class="db-v2-health-panel" id="db-health-reminder-panel"></div>
   </div>
 </div>
 
@@ -3212,6 +3247,9 @@ document.addEventListener('keydown', (e) => {
   if(e.key !== 'Escape') return;
   if(_foodPanelOpen) closeFoodModal();
   else if(_healthPanelOpen) closeHealthModal();
+  else if(document.getElementById('modal-whatsnew')?.classList.contains('show')) closeWhatsNew();
+  else if(document.getElementById('modal-goal')?.classList.contains('show')) closeFeedModal('modal-goal');
+  else if(document.getElementById('modal-health-reminder')?.classList.contains('show')) closeFeedModal('modal-health-reminder');
 });
 
 let _healthPanelOpen = false;
@@ -3239,6 +3277,8 @@ function renderHealthCheckin() {
   const entry = normalizeHealthCheckins(state.healthCheckins)[todayStr] || null;
   const done = !!(entry && entry.energy && entry.sleep && entry.pain !== undefined);
   if(tagEl) tagEl.textContent = done ? 'FEITO HOJE ✓ · EDITAR' : 'CHECK-IN DE HOJE →';
+  const badgeEl = document.getElementById('db-health-badge');
+  if(badgeEl) badgeEl.hidden = done; // "?" enquanto o check-in do dia não foi feito
   if(card) card.setAttribute('aria-expanded', _healthPanelOpen ? 'true' : 'false');
   if(!panel) return;
   const rows = [
@@ -3513,9 +3553,11 @@ let _foodText = '';
 let _foodBusy = false;
 let _foodRecalcIdx = -1;
 let _foodError = '';
+let _foodHistoryDate = null; // dia do histórico aberto no painel (null = hoje)
 
 function toggleFood() {
   _foodPanelOpen = true;
+  _foodHistoryDate = null;
   if(!_foodMealType) {
     const now = new Date();
     _foodMealType = foodMealTypeForHour(now.getHours() + now.getMinutes() / 60);
@@ -3808,8 +3850,9 @@ async function recalcFoodItem(container, idx) {
   }
 }
 
-function openFoodMealDetail(meal) {
+function openFoodMealDetail(meal, dateStr) {
   _foodEditing = JSON.parse(JSON.stringify(meal));
+  _foodEditing.date = dateStr || today();
   _foodError = '';
   renderFood();
 }
@@ -3824,7 +3867,7 @@ function saveFoodMealDetail() {
     _foodError = 'A refeição precisa de pelo menos um item com nome e números válidos.';
     renderFood(); return;
   }
-  state.nutritionDays = updateFoodMeal(state.nutritionDays, today(), _foodEditing.id, {
+  state.nutritionDays = updateFoodMeal(state.nutritionDays, _foodEditing.date || today(), _foodEditing.id, {
     type: _foodEditing.type, items,
   }, new Date().toISOString());
   _foodEditing = null; _foodError = '';
@@ -3834,7 +3877,7 @@ function saveFoodMealDetail() {
 function deleteFoodMealDetail() {
   if(!_foodEditing) return;
   if(!confirm('Excluir essa refeição do dia?')) return;
-  state.nutritionDays = deleteFoodMeal(state.nutritionDays, today(), _foodEditing.id,
+  state.nutritionDays = deleteFoodMeal(state.nutritionDays, _foodEditing.date || today(), _foodEditing.id,
     new Date().toISOString());
   _foodEditing = null; _foodError = '';
   save(); renderFood();
@@ -3868,6 +3911,13 @@ function renderFood() {
   totalEl.appendChild(el('small', '',
     `P ${Math.round(totals.protein)}g · C ${Math.round(totals.carbs)}g · G ${Math.round(totals.fat)}g · 💧 ${totals.waterMl} ml`));
   panel.appendChild(totalEl);
+  panel.appendChild(renderFoodGoalProgress(el, totals));
+
+  if(_foodHistoryDate && _foodHistoryDate !== todayStr) {
+    panel.appendChild(renderFoodHistoryDay(el, _foodHistoryDate));
+    if(_foodEditing) panel.appendChild(renderFoodMealDetail(el));
+    return;
+  }
 
   if(day && day.meals.length) {
     for(const meal of day.meals) {
@@ -3978,6 +4028,7 @@ function renderFood() {
     textActions.append(estimateBtn, manualBtn);
     panel.appendChild(textActions);
   }
+  panel.appendChild(renderFoodHistory(el, todayStr));
   panel.appendChild(el('div', 'db-v2-food-note',
     'Você revisa os alimentos e as estimativas antes de salvar. Da foto guardamos só uma miniatura pequena, pra você rever a refeição depois — a foto em tamanho cheio é descartada.'));
 }
@@ -4138,6 +4189,572 @@ function renderFoodMealDetail(el) {
   return wrap;
 }
 
+
+// ==================== HOME FEED — NOVIDADES, META, HISTÓRICO, LEMBRETE ====================
+// Fila autorizada pelo Caio em 15/12/2026 à noite, depois de testar o
+// Food em produção: (1) aviso de novidade 1x pra usuário logado com
+// simulação de calorias/dia; (2) meta de kcal/macros determinística e
+// explicável, editável, com progresso no Food e contexto no Coach;
+// (3) histórico do Food (dias, médias 7/30, tendência); (4) lembrete
+// do Health (badge "?" + pop-up 1x/dia na primeira abertura).
+// Persistência SEM republicar rules: tudo dentro de state.config
+// (mapa aninhado já permitido, sem hasOnly de subchaves — ver
+// firestore.rules): config.whatsNewSeenVersion, config.nutritionGoal,
+// config.nutritionInputs, config.healthReminderDay. Config sincroniza
+// inteiro no documento do usuário e os merges existentes preservam
+// chaves desconhecidas. Lógica pura separada pra teste
+// (tests/feed-novidades-meta.test.js).
+const WHATS_NEW_VERSION = 1; // subir a cada aviso novo: quem já viu o anterior vê o novo uma vez
+
+function shouldShowWhatsNew(user, config, onboardingDone) {
+  if(!user || user.isAnonymous) return false; // deslogado/demo não vê
+  if(!onboardingDone) return false; // não empilha com o onboarding
+  const seen = config && Number.isInteger(config.whatsNewSeenVersion)
+    ? config.whatsNewSeenVersion : 0;
+  return seen < WHATS_NEW_VERSION;
+}
+
+function healthCheckinDone(checkins, dateStr) {
+  const entry = normalizeHealthCheckins(checkins)[dateStr] || null;
+  return !!(entry && entry.energy && entry.sleep && entry.pain !== undefined);
+}
+
+// Lembrete do Health: no máximo 1x/dia, só logado, só se o check-in de
+// hoje ainda não foi feito e o aviso de novidade não está pendente
+// (novidade primeiro; o lembrete fica pra próxima abertura/dia).
+function shouldShowHealthReminder(user, config, checkins, todayStr, whatsNewPending) {
+  if(!user || user.isAnonymous) return false;
+  if(whatsNewPending) return false;
+  if(config && config.healthReminderDay === todayStr) return false;
+  return !healthCheckinDone(checkins, todayStr);
+}
+
+// Meta diária determinística e explicável (sem IA): TMB por
+// Mifflin-St Jeor, gasto = TMB × 1,35 (rotina fora do treino) +
+// treino explícito (corrida ≈ 1 kcal/kg/km sobre o km semanal;
+// musculação ≈ 250 kcal/sessão), ajuste por objetivo. Premissas
+// voltam no resultado pra UI mostrar — número sem premissa é chute.
+function computeNutritionGoal(input) {
+  const i = input || {};
+  const weightKg = Number(i.weightKg);
+  const heightCm = Number(i.heightCm);
+  const age = Number(i.age);
+  const sex = i.sex === 'f' ? 'f' : (i.sex === 'm' ? 'm' : null);
+  const objective = ['perder', 'manter', 'ganhar'].includes(i.objective)
+    ? i.objective : 'manter';
+  const weeklyKm = Math.min(200, Math.max(0, Number(i.weeklyKm) || 0));
+  const strengthDays = Math.min(7, Math.max(0, Number(i.strengthDays) || 0));
+  if(!(weightKg >= 35 && weightKg <= 250)) return null;
+  if(!(heightCm >= 120 && heightCm <= 230)) return null;
+  if(!(age >= 14 && age <= 90)) return null;
+  if(!sex) return null;
+  const bmr = Math.round(10 * weightKg + 6.25 * heightCm - 5 * age
+    + (sex === 'm' ? 5 : -161));
+  const trainingKcalDay = Math.round(
+    (weeklyKm * weightKg * 1.0 + strengthDays * 250) / 7);
+  const tdee = Math.round(bmr * 1.35) + trainingKcalDay;
+  const adjustment = objective === 'perder' ? -400
+    : (objective === 'ganhar' ? 300 : 0);
+  // Piso de segurança: nunca sugerir abaixo de 1.200 kcal nem abaixo
+  // da TMB — déficit agressivo é decisão acompanhada, não do app.
+  const kcal = Math.max(1200, bmr, tdee + adjustment);
+  const proteinPerKg = objective === 'perder' ? 2.0
+    : (objective === 'ganhar' ? 1.8 : 1.6);
+  const protein = Math.round(weightKg * proteinPerKg);
+  const fat = Math.round(weightKg * 0.8);
+  const carbs = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
+  const waterMl = Math.round(weightKg * 35 / 250) * 250;
+  const objectiveLabel = { perder: 'perder peso (−400 kcal/dia)',
+    manter: 'manter peso', ganhar: 'ganhar massa (+300 kcal/dia)' }[objective];
+  return {
+    kcal, protein, carbs, fat, waterMl, bmr, tdee, trainingKcalDay,
+    adjustment, objective,
+    assumptions: [
+      `TMB (Mifflin-St Jeor): ${bmr} kcal — ${weightKg} kg, ${heightCm} cm, ${age} anos`,
+      `Rotina fora do treino: TMB × 1,35 = ${Math.round(bmr * 1.35)} kcal`,
+      `Treino: ${weeklyKm} km/semana + ${strengthDays}× musculação ≈ ${trainingKcalDay} kcal/dia`,
+      `Objetivo: ${objectiveLabel}`,
+      `Proteína ${proteinPerKg} g/kg · gordura 0,8 g/kg · carboidrato completa o restante`,
+      'Estimativa inicial: ajuste pela evolução real do peso em 2–3 semanas',
+    ],
+  };
+}
+
+function normalizeNutritionGoal(raw) {
+  if(!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const num = (v, min, max) => {
+    const n = Number(v);
+    return (Number.isFinite(n) && n >= min && n <= max) ? Math.round(n) : null;
+  };
+  const kcal = num(raw.kcal, 800, 8000);
+  const protein = num(raw.protein, 0, 500);
+  if(kcal === null || protein === null) return null;
+  const goal = { kcal, protein };
+  const carbs = num(raw.carbs, 0, 1000);
+  const fat = num(raw.fat, 0, 400);
+  const waterMl = num(raw.waterMl, 0, 10000);
+  if(carbs !== null) goal.carbs = carbs;
+  if(fat !== null) goal.fat = fat;
+  if(waterMl !== null) goal.waterMl = waterMl;
+  if(raw.source === 'manual' || raw.source === 'simulado') goal.source = raw.source;
+  if(typeof raw.updatedAt === 'string' && raw.updatedAt.length <= 64) {
+    goal.updatedAt = raw.updatedAt;
+  }
+  if(Array.isArray(raw.assumptions)) {
+    goal.assumptions = raw.assumptions
+      .filter(a => typeof a === 'string' && a.trim())
+      .slice(0, 8).map(a => a.trim().slice(0, 200));
+  }
+  return goal;
+}
+
+function nutritionGoalProgress(totals, goal) {
+  const g = normalizeNutritionGoal(goal);
+  if(!g || !totals) return null;
+  const pct = (v, target) => target > 0
+    ? Math.min(999, Math.round((Number(v) || 0) / target * 100)) : 0;
+  return {
+    kcalPct: pct(totals.kcal, g.kcal),
+    proteinPct: pct(totals.protein, g.protein),
+    kcalLeft: Math.round(g.kcal - (Number(totals.kcal) || 0)),
+    proteinLeft: Math.round(g.protein - (Number(totals.protein) || 0)),
+  };
+}
+
+// Histórico do Food a partir dos dias já salvos: lista desc, médias
+// 7/30 dias SOBRE DIAS REGISTRADOS (dia sem registro não é dia de
+// zero caloria — é dia sem dado) e tendência 7d vs 7d anteriores.
+function nutritionHistoryStats(days, todayStr) {
+  const clean = normalizeNutritionDays(days);
+  const rows = Object.keys(clean).sort().reverse().map(dateStr => ({
+    date: dateStr,
+    totals: foodDayTotals(clean[dateStr]),
+    meals: clean[dateStr].meals,
+  })).filter(r => r.totals.meals > 0 || r.totals.waterMl > 0);
+  const shift = (dateStr, delta) => {
+    const d = new Date(dateStr + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + delta);
+    return d.toISOString().split('T')[0];
+  };
+  const avg = (list) => {
+    const withMeals = list.filter(r => r.totals.meals > 0);
+    if(!withMeals.length) return null;
+    const sum = (k) => withMeals.reduce((a, r) => a + r.totals[k], 0);
+    return {
+      days: withMeals.length,
+      kcal: Math.round(sum('kcal') / withMeals.length),
+      protein: Math.round(sum('protein') / withMeals.length),
+      waterMl: Math.round(sum('waterMl') / withMeals.length),
+    };
+  };
+  const last7 = rows.filter(r => r.date > shift(todayStr, -7) && r.date <= todayStr);
+  const prev7 = rows.filter(r => r.date > shift(todayStr, -14) && r.date <= shift(todayStr, -7));
+  const last30 = rows.filter(r => r.date > shift(todayStr, -30) && r.date <= todayStr);
+  const avg7 = avg(last7);
+  const avgPrev7 = avg(prev7);
+  return {
+    rows,
+    avg7,
+    avg30: avg(last30),
+    trendKcalPct: (avg7 && avgPrev7 && avgPrev7.kcal > 0)
+      ? Math.round((avg7.kcal - avgPrev7.kcal) / avgPrev7.kcal * 100) : null,
+  };
+}
+
+// Bloco compacto pro Coach: meta + últimos 7 dias registrados.
+// Vazio sem meta e sem registro (não gasta orçamento do prompt).
+// O Coach pode comentar/sugerir ajuste — nunca sobrescreve a meta.
+function buildNutritionCoachBlock(goal, days, todayStr) {
+  const g = normalizeNutritionGoal(goal);
+  const stats = nutritionHistoryStats(days, todayStr);
+  const recent = stats.rows.filter(r => r.date <= todayStr).slice(0, 7);
+  if(!g && !recent.length) return '';
+  const lines = [];
+  if(g) lines.push(`Meta diária: ${g.kcal} kcal · proteína ${g.protein}g`
+    + (g.carbs ? ` · carbo ${g.carbs}g` : '') + (g.fat ? ` · gordura ${g.fat}g` : ''));
+  for(const r of recent) {
+    const [, m, d] = r.date.split('-');
+    lines.push(`- ${d}/${m}: ${Math.round(r.totals.kcal)} kcal, P ${Math.round(r.totals.protein)}g, `
+      + `💧 ${r.totals.waterMl}ml${r.date === todayStr ? ' [HOJE]' : ''}`);
+  }
+  if(stats.avg7) {
+    lines.push(`Média 7d (${stats.avg7.days} dias registrados): ${stats.avg7.kcal} kcal, P ${stats.avg7.protein}g`);
+  }
+  return `\nNUTRIÇÃO (Food — refeições registradas pelo atleta):\n`
+    + lines.join('\n')
+    + `\nComente energia/proteína vs meta e treino quando relevante; pode SUGERIR ajuste de meta, mas nunca diga que alterou — quem salva é o atleta no card Food.\n`;
+}
+
+// ---------- UI: aviso de novidade + simulação/meta ----------
+let _goalDraft = null; // resultado da simulação aguardando salvar/ajustar
+let _goalForm = null; // inputs do formulário (pré-preenchidos do perfil)
+let _feedAnnouncementsChecked = false;
+
+function currentWeekTrainingLoad() {
+  const ws = weekStart(today());
+  const we = (() => {
+    const d = new Date(ws + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + 6);
+    return d.toISOString().split('T')[0];
+  })();
+  const week = (state.workouts || []).filter(w => w.date >= ws && w.date <= we);
+  const runTypes = ['z2', 'long', 'interval', 'progressivo', 'tempo', 'recovery'];
+  const weeklyKm = Math.round(week
+    .filter(w => runTypes.includes(w.type) && (isPlanned(w) || isCompleted(w)))
+    .reduce((a, w) => a + (Number(w.dist) || 0), 0));
+  const strengthDays = week.filter(w => w.type === 'strength' || w.strength).length;
+  return { weeklyKm, strengthDays: Math.min(7, strengthDays) };
+}
+
+function goalFormDefaults() {
+  const saved = (state.config && state.config.nutritionInputs) || {};
+  const load = currentWeekTrainingLoad();
+  return {
+    weightKg: saved.weightKg || state.config.weight || '',
+    heightCm: saved.heightCm || state.config.height || '',
+    age: saved.age || '',
+    sex: saved.sex || '',
+    objective: saved.objective || 'manter',
+    weeklyKm: load.weeklyKm,
+    strengthDays: load.strengthDays,
+  };
+}
+
+function renderGoalForm(panel, opts) {
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if(className) node.className = className;
+    if(text !== undefined) node.textContent = text;
+    return node;
+  };
+  if(!_goalForm) _goalForm = goalFormDefaults();
+  const f = _goalForm;
+  panel.innerHTML = '';
+  if(opts && opts.intro) panel.appendChild(el('div', 'db-v2-food-note', opts.intro));
+
+  const grid = el('div', 'db-v2-goal-grid');
+  const field = (label, key, attrs) => {
+    const wrap = el('label', 'db-v2-goal-field');
+    wrap.appendChild(el('span', '', label));
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.inputMode = 'numeric';
+    Object.assign(input, attrs || {});
+    input.value = f[key] === '' ? '' : f[key];
+    input.oninput = () => { f[key] = input.value === '' ? '' : Number(input.value); };
+    wrap.appendChild(input);
+    return wrap;
+  };
+  grid.append(
+    field('Peso (kg)', 'weightKg', { min: 35, max: 250 }),
+    field('Altura (cm)', 'heightCm', { min: 120, max: 230 }),
+    field('Idade', 'age', { min: 14, max: 90 }),
+    field('Corrida (km/semana)', 'weeklyKm', { min: 0, max: 200 }),
+    field('Musculação (x/semana)', 'strengthDays', { min: 0, max: 7 }),
+  );
+  panel.appendChild(grid);
+
+  const chipRow = (label, key, options) => {
+    panel.appendChild(el('div', 'db-v2-food-note', label));
+    const row = el('div', 'db-v2-food-row');
+    for(const [value, text] of options) {
+      const chip = el('button', 'db-v2-food-chip' + (f[key] === value ? ' sel' : ''), text);
+      chip.type = 'button';
+      chip.onclick = () => { f[key] = value; renderGoalForm(panel, opts); };
+      row.appendChild(chip);
+    }
+    panel.appendChild(row);
+  };
+  chipRow('Sexo (pra fórmula da TMB):', 'sex', [['m', 'Masculino'], ['f', 'Feminino']]);
+  chipRow('Objetivo:', 'objective',
+    [['perder', 'Perder peso'], ['manter', 'Manter'], ['ganhar', 'Ganhar massa']]);
+
+  const simulateBtn = el('button', 'btn btn-primary db-v2-cta', 'SIMULAR MINHA META');
+  simulateBtn.type = 'button';
+  simulateBtn.onclick = () => {
+    _goalDraft = computeNutritionGoal(f);
+    if(!_goalDraft) {
+      showToast('Confira peso, altura, idade e sexo pra simular.');
+      return;
+    }
+    renderGoalForm(panel, opts);
+  };
+  const actions = el('div', 'db-v2-food-actions');
+  actions.appendChild(simulateBtn);
+  if(opts && opts.onSkip) {
+    const skipBtn = el('button', 'btn btn-ghost db-v2-cta', opts.skipLabel || 'AGORA NÃO');
+    skipBtn.type = 'button';
+    skipBtn.onclick = opts.onSkip;
+    actions.appendChild(skipBtn);
+  }
+  panel.appendChild(actions);
+
+  if(_goalDraft) {
+    const d = _goalDraft;
+    const result = el('div', 'db-v2-goal-result');
+    result.appendChild(el('div', 'db-v2-food-total', `${d.kcal} kcal/dia`));
+    result.appendChild(el('div', 'db-v2-food-note',
+      `Proteína ${d.protein}g · Carboidrato ${d.carbs}g · Gordura ${d.fat}g · Água ~${d.waterMl} ml`));
+    for(const a of d.assumptions) {
+      result.appendChild(el('div', 'db-v2-food-note', `· ${a}`));
+    }
+    const editGrid = el('div', 'db-v2-goal-grid');
+    const editField = (label, key) => {
+      const wrap = el('label', 'db-v2-goal-field');
+      wrap.appendChild(el('span', '', label + ' (ajustável)'));
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.inputMode = 'numeric';
+      input.value = d[key];
+      input.oninput = () => { d[key] = Number(input.value); };
+      wrap.appendChild(input);
+      return wrap;
+    };
+    editGrid.append(editField('Meta kcal', 'kcal'), editField('Meta proteína (g)', 'protein'));
+    result.appendChild(editGrid);
+    const saveBtn = el('button', 'btn btn-primary db-v2-cta', 'SALVAR COMO MINHA META');
+    saveBtn.type = 'button';
+    saveBtn.onclick = () => {
+      const goal = normalizeNutritionGoal({
+        ...d, source: 'simulado', updatedAt: new Date().toISOString(),
+      });
+      if(!goal) { showToast('Meta inválida — confira os números.'); return; }
+      state.config = {
+        ...state.config,
+        nutritionGoal: goal,
+        nutritionInputs: { ...f },
+        whatsNewSeenVersion: Math.max(
+          state.config.whatsNewSeenVersion || 0, WHATS_NEW_VERSION),
+      };
+      if(Number(f.weightKg) > 0) state.config.weight = Number(f.weightKg);
+      if(Number(f.heightCm) > 0) state.config.height = Number(f.heightCm);
+      _goalDraft = null;
+      save();
+      closeFeedModal('modal-whatsnew');
+      closeFeedModal('modal-goal');
+      renderFood();
+      showToast(`Meta salva: ${goal.kcal} kcal · ${goal.protein}g de proteína 🎯`);
+    };
+    result.appendChild(saveBtn);
+    panel.appendChild(result);
+  }
+}
+
+function openWhatsNew() {
+  _goalForm = goalFormDefaults();
+  _goalDraft = null;
+  const panel = document.getElementById('db-whatsnew-panel');
+  if(!panel) return;
+  renderGoalForm(panel, {
+    intro: 'Olha a novidade! 🎉 O PACEMAKER ganhou Food e Health: registre refeições '
+      + 'por foto, galeria ou texto (a IA estima e você revisa) e faça o check-in '
+      + 'diário de energia, sono e dor. Quer simular sua sugestão de calorias por dia? '
+      + 'Usamos seu perfil e treino da semana — só confirme o que faltar.',
+    skipLabel: 'EXPLORAR DEPOIS',
+    onSkip: () => closeWhatsNew(),
+  });
+  openFeedModal('modal-whatsnew');
+}
+
+function closeWhatsNew() {
+  state.config = {
+    ...state.config,
+    whatsNewSeenVersion: Math.max(
+      state.config.whatsNewSeenVersion || 0, WHATS_NEW_VERSION),
+  };
+  save();
+  closeFeedModal('modal-whatsnew');
+}
+
+function openGoalModal() {
+  _goalForm = goalFormDefaults();
+  _goalDraft = null;
+  const panel = document.getElementById('db-goal-panel');
+  if(!panel) return;
+  const current = normalizeNutritionGoal(state.config.nutritionGoal);
+  renderGoalForm(panel, {
+    intro: current
+      ? `Meta atual: ${current.kcal} kcal · proteína ${current.protein}g. `
+        + 'Simule de novo ou ajuste os números e salve.'
+      : 'Simule sua sugestão de calorias por dia a partir do seu perfil e do treino da semana.',
+    skipLabel: 'FECHAR',
+    onSkip: () => closeFeedModal('modal-goal'),
+  });
+  openFeedModal('modal-goal');
+}
+
+// ---------- UI: lembrete do Health ----------
+function openHealthReminder() {
+  const panel = document.getElementById('db-health-reminder-panel');
+  if(!panel) return;
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if(className) node.className = className;
+    if(text !== undefined) node.textContent = text;
+    return node;
+  };
+  panel.innerHTML = '';
+  panel.appendChild(el('div', 'db-v2-food-note',
+    'Como você está hoje? Um toque em cada linha e pronto — o Coach usa isso pra dosar a carga.'));
+  const entry = normalizeHealthCheckins(state.healthCheckins)[today()] || null;
+  const rows = [
+    { field: 'energy', label: 'Energia', hint: '1 baixa · 5 alta', options: [1, 2, 3, 4, 5] },
+    { field: 'sleep', label: 'Sono', hint: '1 ruim · 5 ótimo', options: [1, 2, 3, 4, 5] },
+    { field: 'pain', label: 'Dor / desconforto', hint: '0 nenhuma · 3 forte', options: [0, 1, 2, 3] },
+  ];
+  for(const row of rows) {
+    const wrap = el('div', 'db-v2-health-row');
+    const label = document.createElement('div');
+    const strong = document.createElement('strong'); strong.textContent = row.label;
+    const small = document.createElement('small'); small.textContent = row.hint;
+    label.append(strong, small);
+    const opts = el('div', 'db-v2-health-opts');
+    for(const value of row.options) {
+      const btn = el('button',
+        'db-v2-health-opt' + (entry && entry[row.field] === value ? ' sel' : ''),
+        String(value));
+      btn.type = 'button';
+      btn.onclick = () => {
+        setHealthCheckin(row.field, value);
+        if(healthCheckinDone(state.healthCheckins, today())) {
+          closeFeedModal('modal-health-reminder');
+          showToast('Check-in feito! 💚');
+        } else {
+          openHealthReminder();
+        }
+      };
+      opts.appendChild(btn);
+    }
+    wrap.append(label, opts);
+    panel.appendChild(wrap);
+  }
+  const dismiss = el('button', 'btn btn-ghost db-v2-cta', 'AGORA NÃO');
+  dismiss.type = 'button';
+  dismiss.onclick = () => closeFeedModal('modal-health-reminder');
+  panel.appendChild(dismiss);
+  openFeedModal('modal-health-reminder');
+}
+
+function renderFoodGoalProgress(el, totals) {
+  const wrap = el('div', 'db-v2-goal-progress');
+  const goal = normalizeNutritionGoal(state.config.nutritionGoal);
+  if(!goal) {
+    const btn = el('button', 'db-v2-food-chip', '🎯 SIMULAR MINHA META DE CALORIAS');
+    btn.type = 'button';
+    btn.onclick = () => openGoalModal();
+    wrap.appendChild(btn);
+    return wrap;
+  }
+  const progress = nutritionGoalProgress(totals, goal);
+  const bar = el('div', 'db-v2-goal-bar');
+  const fill = el('div', 'db-v2-goal-bar-fill' + (progress.kcalPct > 100 ? ' over' : ''));
+  fill.style.width = Math.min(100, progress.kcalPct) + '%';
+  bar.appendChild(fill);
+  wrap.appendChild(bar);
+  const leftText = progress.kcalLeft >= 0
+    ? `faltam ${progress.kcalLeft} kcal` : `${Math.abs(progress.kcalLeft)} kcal acima`;
+  const proteinText = progress.proteinLeft > 0
+    ? `proteína faltam ${progress.proteinLeft}g` : 'proteína batida ✓';
+  wrap.appendChild(el('div', 'db-v2-food-note',
+    `Meta ${goal.kcal} kcal · ${progress.kcalPct}% do dia · ${leftText} · ${proteinText} (meta ${goal.protein}g)`));
+  const editBtn = el('button', 'db-v2-food-chip', '🎯 Ajustar meta');
+  editBtn.type = 'button';
+  editBtn.onclick = () => openGoalModal();
+  wrap.appendChild(editBtn);
+  return wrap;
+}
+
+function renderFoodHistory(el, todayStr) {
+  const wrap = el('div', 'db-v2-food-history');
+  const stats = nutritionHistoryStats(state.nutritionDays, todayStr);
+  wrap.appendChild(el('div', 'db-v2-food-history-title', 'Histórico'));
+  if(!stats.rows.length) {
+    wrap.appendChild(el('div', 'db-v2-food-note',
+      'Nenhum dia registrado ainda — o histórico aparece aqui conforme você registra.'));
+    return wrap;
+  }
+  const fmtAvg = (label, avg) => avg
+    ? `${label}: ${avg.kcal} kcal · P ${avg.protein}g · 💧 ${avg.waterMl}ml (${avg.days} ${avg.days === 1 ? 'dia' : 'dias'})`
+    : null;
+  const avgLines = [fmtAvg('Média 7 dias', stats.avg7), fmtAvg('Média 30 dias', stats.avg30)]
+    .filter(Boolean);
+  if(stats.trendKcalPct !== null) {
+    avgLines.push(`Tendência: ${stats.trendKcalPct > 0 ? '+' : ''}${stats.trendKcalPct}% kcal vs semana anterior`);
+  }
+  for(const line of avgLines) wrap.appendChild(el('div', 'db-v2-food-note', line));
+  for(const row of stats.rows.slice(0, 14)) {
+    const [, m, d] = row.date.split('-');
+    const btn = el('button', 'db-v2-food-meal db-v2-food-meal-btn');
+    btn.type = 'button';
+    btn.appendChild(el('strong', '', row.date === todayStr ? 'Hoje' : `${d}/${m}`));
+    btn.appendChild(el('span', '',
+      `${Math.round(row.totals.kcal)} kcal · P ${Math.round(row.totals.protein)}g · 💧 ${row.totals.waterMl}ml · ${row.totals.meals} ${row.totals.meals === 1 ? 'refeição' : 'refeições'} ›`));
+    btn.onclick = () => { _foodHistoryDate = row.date; _foodEditing = null; renderFood(); };
+    wrap.appendChild(btn);
+  }
+  return wrap;
+}
+
+function renderFoodHistoryDay(el, dateStr) {
+  const wrap = document.createElement('div');
+  const day = normalizeNutritionDays(state.nutritionDays)[dateStr] || null;
+  const totals = foodDayTotals(day);
+  const [, m, d] = dateStr.split('-');
+  wrap.appendChild(el('div', 'db-v2-food-history-title', `Dia ${d}/${m}`));
+  wrap.appendChild(el('div', 'db-v2-food-note',
+    `${Math.round(totals.kcal)} kcal · P ${Math.round(totals.protein)}g · C ${Math.round(totals.carbs)}g · G ${Math.round(totals.fat)}g · 💧 ${totals.waterMl} ml`));
+  if(day && day.meals.length) {
+    for(const meal of day.meals) {
+      const row = el('button', 'db-v2-food-meal db-v2-food-meal-btn');
+      row.type = 'button';
+      if(meal.thumb) {
+        const img = document.createElement('img');
+        img.className = 'db-v2-food-thumb-sm';
+        img.src = meal.thumb;
+        img.alt = '';
+        row.appendChild(img);
+      }
+      row.appendChild(el('strong', '', FOOD_MEAL_LABELS[meal.type] || 'Refeição'));
+      row.appendChild(el('span', '',
+        `${meal.items.map(i => i.name).join(', ')} · ${Math.round(meal.total.kcal)} kcal ✎`));
+      row.onclick = () => openFoodMealDetail(meal, dateStr);
+      wrap.appendChild(row);
+    }
+  } else {
+    wrap.appendChild(el('div', 'db-v2-food-note', 'Sem refeições nesse dia.'));
+  }
+  const backBtn = el('button', 'db-v2-food-chip', '← Voltar pra hoje');
+  backBtn.type = 'button';
+  backBtn.onclick = () => { _foodHistoryDate = null; _foodEditing = null; renderFood(); };
+  wrap.appendChild(backBtn);
+  return wrap;
+}
+
+// Gatilho único por sessão, chamado ao renderizar a home (e após o
+// auth resolver): novidade primeiro; lembrete só sem novidade pendente
+// e no máximo 1x/dia. Nunca sobre onboarding ou outro modal.
+function maybeShowFeedAnnouncements() {
+  if(_feedAnnouncementsChecked) return;
+  if(!state.user || state.user.isAnonymous) return;
+  if(!state.onboardingDone) return;
+  const onboarding = document.getElementById('screen-onboarding');
+  if(onboarding && !onboarding.classList.contains('hidden')) return;
+  if(document.querySelector('.modal-overlay.show')) return;
+  _feedAnnouncementsChecked = true;
+  const whatsNewPending = shouldShowWhatsNew(state.user, state.config, state.onboardingDone);
+  setTimeout(() => {
+    if(document.querySelector('.modal-overlay.show')) return;
+    if(whatsNewPending) { openWhatsNew(); return; }
+    if(shouldShowHealthReminder(state.user, state.config, state.healthCheckins,
+        today(), false)) {
+      state.config = { ...state.config, healthReminderDay: today() };
+      save();
+      openHealthReminder();
+    }
+  }, 700);
+}
+
+
 // ==================== RENDER DASHBOARD ====================
 function renderWeeklyReport() {
   const c = buildCoachContext();
@@ -4244,6 +4861,7 @@ function renderDashboardBase() {
   renderTodayPreview();
   renderHealthCheckin();
   renderFood();
+  maybeShowFeedAnnouncements();
 
   // Countdown — v0.9.1: card só aparece se houver prova E objetivo não for "saúde e condicionamento"
   const rc = state.config.raceDate;
@@ -5516,7 +6134,7 @@ ${raceLine}
 - Longão máximo preferido: ${p.longRunPref ? p.longRunPref+'km' : 'automático (sem limite definido)'}
 - Lesões/Histórico: ${capField(p.injuryHistory, 300) || 'não informado'}
 - Observações do atleta: ${capField(p.notes, 400) || 'nenhuma observação'}
-__HEALTH_BLOCK____STRATEGY_BLOCK__
+__HEALTH_BLOCK____NUTRITION_BLOCK____STRATEGY_BLOCK__
 __COACH_MEMORY_BLOCK__CALENDÁRIO REAL DA SEMANA EM PLANEJAMENTO — fonte: isWorkDay(), já calculado pelo sistema.
 NUNCA infira ou recalcule trabalho/folga a partir do tipo de escala (ex: "2x2") — use exatamente os
 dias abaixo, tal como estão, mesmo que pareçam não seguir um padrão simples de alternância:
@@ -5618,6 +6236,7 @@ Se o atleta perguntar algo sobre o app que não está descrito aqui, seja honest
   const assemble = ({ app = true, recent = 10, evo = true, strategy = true } = {}) => {
     const withoutMemory = basePrompt
       .replace('__HEALTH_BLOCK__', buildHealthCoachBlock(state.healthCheckins, todayStr))
+      .replace('__NUTRITION_BLOCK__', buildNutritionCoachBlock(state.config.nutritionGoal, state.nutritionDays, todayStr))
       .replace('__STRATEGY_BLOCK__', strategy ? strategyBlock : '')
       .replace('__EVOLUTION_BLOCK__', evo ? evolutionBlock : '')
       .replace('__RECENT_WORKOUTS_BLOCK__', recentBlock(recent))
@@ -8104,6 +8723,11 @@ function clearData() {
   state.coachMemory = { summary: '', facts: [], updatedAt: '', version: 1 };
   state.healthCheckins = {}; // check-in é dado pessoal do atleta: apaga junto
   state.nutritionDays = {}; // refeições/hidratação idem: apaga junto
+  if(state.config) { // meta/inputs/lembrete derivam de dado pessoal: apaga junto
+    delete state.config.nutritionGoal;
+    delete state.config.nutritionInputs;
+    delete state.config.healthReminderDay;
+  }
   save(); showToast('Treinos apagados'); renderDashboard(); renderLog();
 }
 
