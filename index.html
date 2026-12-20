@@ -92,6 +92,15 @@ if (window.Sentry && typeof window.Sentry.init === 'function') {
       beforeBreadcrumb: function () { return null; },
       beforeSend: function (event) {
         try {
+          // Condições esperadas do navegador/usuário no login Google
+          // (popup bloqueado/fechado) não são defeito do app: descarta
+          // pra não virar ruído no Sentry a cada bloqueador de popup.
+          var expectedAuthCodes = ['auth/popup-blocked', 'auth/popup-closed-by-user', 'auth/cancelled-popup-request'];
+          var haystack = String(event.message || '') + ' ' +
+            ((event.exception && event.exception.values) || []).map(function (v) {
+              return String((v && v.type) || '') + ' ' + String((v && v.value) || '');
+            }).join(' ');
+          if (expectedAuthCodes.some(function (c) { return haystack.indexOf(c) !== -1; })) return null;
           delete event.user;
           delete event.request;
           delete event.breadcrumbs;
@@ -9751,6 +9760,13 @@ function setSyncStatus(status, msg) {
 }
 
 // Phase B — Auth UI
+function loginErrorMessage(e) {
+  const code = e?.code || '';
+  if(code==='auth/popup-blocked') return 'O navegador bloqueou o popup do Google. Libere popups para este site e toque em entrar de novo.';
+  if(['auth/popup-closed-by-user','auth/cancelled-popup-request','auth/user-cancelled'].includes(code)) return 'Login cancelado.';
+  return 'Não consegui entrar com o Google. Tente de novo.';
+}
+
 async function firebaseLogin() {
   if(!window._fbAuth || !window._fbGoogleProvider) {
     showToast('Firebase não configurado. Adicione as credenciais do projeto.');
@@ -9783,8 +9799,9 @@ async function firebaseLogin() {
       showToast('Essa conta Google já tem um Pacemaker próprio. Seus dados locais continuam neste dispositivo.', 'error');
       return;
     }
-    setSyncStatus('error', 'Login cancelado');
-    showToast('Login cancelado', 'error');
+    const msg = loginErrorMessage(e);
+    setSyncStatus('error', msg);
+    showToast(msg, 'error');
   }
 }
 
